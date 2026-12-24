@@ -47,7 +47,12 @@ async function smoke() {
     await run('mount', { letter });
     for (let i = 0; i < 120 && (await run('status')).busy; i++) await sleep(500);
     const state = await run('status');
-    assert.equal(state.mounted, letter, state.problem || 'Mount timeout.');
+    if (state.mounted !== letter) {
+      // This test only has synthetic data. Do not print the WebDAV token.
+      for (const line of engine.logLines.slice(-8)) console.error(line.replaceAll(engine.token, '[hidden]'));
+      assert.fail(state.problem || 'Mount timeout.');
+    }
+    assert.equal(engine.mounter.mode, 'rclone');
     assert.equal(store.load().letter, letter, 'The protected profile did not round trip.');
     const file = letter + ':\\td-smoke-' + process.pid + '.txt';
     const data = Buffer.from('Windows drive smoke check');

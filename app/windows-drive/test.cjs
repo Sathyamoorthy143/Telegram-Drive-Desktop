@@ -211,3 +211,15 @@ test('worker pipe starts signed out and quits without touching an existing index
   assert.equal((await exit)[0], 0);
   assert.equal(fs.readFileSync(index, 'utf8'), 'existing index');
 });
+
+test('setup follows Chocolatey rclone.portable instead of copying its launcher', t => {
+  const { resolveRclone } = require('./install.cjs');
+  const choco = tmp(t);
+  const shim = path.join(choco, 'bin', 'rclone.exe');
+  assert.throws(() => resolveRclone(shim, choco), /TD_RCLONE/);
+  const exe = path.join(choco, 'lib', 'rclone.portable', 'tools', 'rclone-v1-windows-amd64', 'rclone.exe');
+  fs.mkdirSync(path.dirname(exe), { recursive: true });
+  fs.writeFileSync(exe, '');
+  assert.equal(resolveRclone(shim, choco), exe);
+  assert.equal(resolveRclone(exe, choco), exe);
+});
