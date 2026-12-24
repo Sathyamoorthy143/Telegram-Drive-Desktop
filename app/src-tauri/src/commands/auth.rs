@@ -173,6 +173,8 @@ pub async fn cmd_logout(
     app_handle: tauri::AppHandle,
     state: State<'_, TelegramState>,
 ) -> Result<bool, String> {
+    #[cfg(windows)]
+    crate::windows_drive::finish(&app_handle, "signOut").await?;
     log::info!("Logging out...");
     
     // 1. Shutdown the network runner FIRST to prevent any operations

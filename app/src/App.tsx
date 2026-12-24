@@ -17,12 +17,13 @@ const queryClient = new QueryClient();
 function AppContent() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const { theme } = useTheme();
-  const { available, version, downloading, progress, downloadAndInstall, dismissUpdate } = useUpdateCheck();
+  const { available, noticeOnly, version, downloading, progress, downloadAndInstall, dismissUpdate } = useUpdateCheck();
 
   return (
     <main className="h-screen w-screen text-telegram-text overflow-hidden selection:bg-telegram-primary/30 relative">
       <UpdateBanner
         available={available}
+        noticeOnly={noticeOnly}
         version={version}
         downloading={downloading}
         progress={progress}

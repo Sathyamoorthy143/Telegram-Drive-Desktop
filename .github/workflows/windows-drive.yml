@@ -1,0 +1,42 @@
+name: Windows drive checks
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'app/**'
+      - '.github/workflows/windows-drive.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          npm ci --prefix windows-drive --ignore-scripts
+      - name: Exercise the adapter, worker and Windows credential protection
+        run: npm run drive:test
+      - name: Build the desktop interface
+        run: npm run build
+      - name: Check Rust desktop commands
+        run: cargo check --locked --manifest-path src-tauri/Cargo.toml
+      - name: Install drive prerequisites on the disposable Windows runner
+        run: choco install winfsp rclone -y --no-progress
+      - name: Verify a real Windows mount with temporary data
+        run: |
+          $binary = Get-ChildItem "$env:ChocolateyInstall\lib\rclone" -Recurse -Filter rclone.exe | Select-Object -First 1
+          if ($binary) { $env:TD_RCLONE = $binary.FullName }
+          npm run drive:setup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run drive:smoke

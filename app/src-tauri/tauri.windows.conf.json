@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "../windows-drive/worker.cjs": "drive/worker.cjs",
+      "../windows-drive/adapter.cjs": "drive/adapter.cjs"
+    }
+  }
+}

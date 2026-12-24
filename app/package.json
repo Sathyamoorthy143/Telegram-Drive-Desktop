@@ -7,7 +7,12 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "drive:setup": "node windows-drive/install.cjs",
+    "drive:test": "node --test windows-drive/test.cjs",
+    "drive:smoke": "node windows-drive/smoke.cjs",
+    "drive:dev": "npm run drive:setup && tauri dev",
+    "drive:build": "npm run drive:setup && tauri build"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.90.17",

@@ -3,6 +3,7 @@ import { Download, X, RefreshCw, Sparkles } from 'lucide-react';
 
 interface UpdateBannerProps {
     available: boolean;
+    noticeOnly: boolean;
     version: string | null;
     downloading: boolean;
     progress: number;
@@ -12,6 +13,7 @@ interface UpdateBannerProps {
 
 export function UpdateBanner({
     available,
+    noticeOnly,
     version,
     downloading,
     progress,
@@ -55,7 +57,7 @@ export function UpdateBanner({
                                 className="flex items-center gap-2 px-4 py-1.5 bg-white text-telegram-primary font-semibold rounded-full hover:bg-white/90 transition-colors shadow-md"
                             >
                                 <Download className="w-4 h-4" />
-                                Update Now
+                                {noticeOnly ? 'View release' : 'Update Now'}
                             </button>
                         )}
 

@@ -2,7 +2,7 @@
 
 # 🚀 Telegram Drive
 
-### 🗂️ Turn Your Telegram Account Into Unlimited Cloud Storage
+### Desktop file manager, web client and optional Windows drive
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20MacOS%20%7C%20Linux%20%7C%20Web-blue)](https://github.com)
@@ -13,6 +13,12 @@
 </div>
 
 ---
+
+## Windows drive preview
+
+Open [the setup and IDE guide](docs/Unified_Drive_Guide.md) first. On Windows x64, install the prerequisites and run **Start-Windows.cmd**. In the desktop sidebar, choose **Windows drive** to link the same Telegram account, browse the index, schedule imports and mount a free drive letter.
+
+The desktop app uses a pinned local Tele2Drive dependency. Created by Xerife Tech, with the English fork by dimzfrantic. The drive runtime has [separate terms](https://github.com/dimzfrantic/Tele2Drive/blob/4dc2b73a3426addabc7f0a7f5c1bb016c4d7e364/LICENSE) and is installed on each PC for personal use. Test with disposable files. Deleting a linked file can delete its Telegram message.
 
 ## 📚 Documentation Menu
 

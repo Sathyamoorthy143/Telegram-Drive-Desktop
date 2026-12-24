@@ -13,6 +13,8 @@ use commands::settings::{SettingsState, init_settings, get_settings, save_settin
 use rand::Rng;
 
 pub mod server;
+#[cfg(windows)]
+mod windows_drive;
 
 /// Single source of truth for the Actix streaming server port.
 /// Referenced in lib.rs (server startup) and exposed to the frontend
@@ -51,6 +53,11 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(move |app| {
+            #[cfg(windows)]
+            {
+                app.manage(windows_drive::Drive::default());
+                windows_drive::install_tray(app)?;
+            }
             app.manage(TelegramState {
                 client: Arc::new(Mutex::new(None)),
                 login_token: Arc::new(Mutex::new(None)),
@@ -87,6 +94,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(windows)]
+            windows_drive::cmd_windows_drive,
             commands::cmd_auth_request_code,
             commands::cmd_auth_sign_in,
             commands::cmd_auth_check_password,
@@ -110,6 +119,7 @@ pub fn run() {
             commands::cmd_search_global,
             commands::cmd_check_connection,
             commands::cmd_is_network_available,
+            commands::cmd_release_notice,
             commands::cmd_clean_cache,
             commands::cmd_get_thumbnail,
             commands::cmd_get_stream_info,
@@ -123,6 +133,9 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
             log::info!("Application exiting — shutting down background services...");
+
+            #[cfg(windows)]
+            let _ = tauri::async_runtime::block_on(windows_drive::finish(app_handle, "stop"));
 
             // 1. Shutdown the grammers network runner
             let shutdown_arc = app_handle.state::<TelegramState>().runner_shutdown.clone();
