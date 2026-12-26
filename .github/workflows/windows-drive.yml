@@ -1,0 +1,108 @@
+name: Windows drive checks
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'app/**'
+      - '.github/workflows/windows-drive.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          npm ci --prefix windows-drive --ignore-scripts
+      - name: Exercise the adapter, worker and Windows credential protection
+        run: npm run drive:test
+      - name: Build the desktop interface
+        run: npm run build
+      - name: Check Rust desktop commands
+        run: cargo check --locked --manifest-path src-tauri/Cargo.toml
+      - name: Install drive prerequisites on the disposable Windows runner
+        run: choco install winfsp rclone -y --no-progress
+      - name: Verify a real Windows mount with temporary data
+        run: |
+          npm run drive:setup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run drive:smoke
+
+  installer:
+    name: Build and test Windows x64 installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install locked UI packages
+        run: npm ci
+      - name: Build the release executable and NSIS installer
+        run: |
+          node node_modules/@tauri-apps/cli/tauri.js build --ci --bundles nsis -- --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $package = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($package.Count -ne 1) { throw 'Expected one NSIS installer.' }
+          New-Item -ItemType Directory -Path package | Out-Null
+          Copy-Item $package[0].FullName package/Telegram-Drive-Unified-x64-Setup.exe
+          Copy-Item windows-drive/START-HERE.txt package/
+          $hash = (Get-FileHash package/Telegram-Drive-Unified-x64-Setup.exe -Algorithm SHA256).Hash
+          "$hash  Telegram-Drive-Unified-x64-Setup.exe" | Set-Content -Encoding ascii package/SHA256SUMS.txt
+          Write-Host "Installer SHA256 $hash"
+      - name: Check the installed files and launch the compiled desktop app
+        run: |
+          $installer = (Resolve-Path package/Telegram-Drive-Unified-x64-Setup.exe).Path
+          $destination = Join-Path $env:RUNNER_TEMP 'Unified Drive Test'
+          $setup = Start-Process -FilePath $installer -ArgumentList "/S /D=$destination" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exit $($setup.ExitCode)" }
+          if (!(Test-Path "$destination\drive")) { $destination = Join-Path $env:LOCALAPPDATA 'Telegram Drive Unified' }
+          foreach ($file in 'worker.cjs','adapter.cjs','install.cjs','smoke.cjs','Setup-Drive.cmd','package.json','package-lock.json') {
+            if ((Get-FileHash "$destination\drive\$file").Hash -ne (Get-FileHash "windows-drive\$file").Hash) {
+              throw "Unexpected installed resource $file"
+            }
+          }
+          "TD_INSTALL_DIR=$destination" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $app = Get-ChildItem $destination -File -Filter *.exe | Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          $process = Start-Process -FilePath $app.FullName -WorkingDirectory $destination -PassThru
+          try {
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Milliseconds 500
+              $process.Refresh()
+              if ($process.HasExited) { throw "App exited on launch with code $($process.ExitCode)" }
+              if ($process.MainWindowHandle -ne 0) { break }
+            }
+            if ($process.MainWindowHandle -eq 0) { throw 'Desktop window did not open' }
+            Write-Host "Desktop opened - $($process.MainWindowTitle)"
+          } finally {
+            if (!$process.HasExited) { $process.Kill() }
+          }
+      - name: Test the drive from the installed application
+        run: |
+          choco install winfsp rclone -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location "$env:TD_INSTALL_DIR\drive"
+          & .\Setup-Drive.cmd --verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save tested installer and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: Telegram-Drive-Unified-Windows-x64
+          path: app/package/
+          if-no-files-found: error
+          retention-days: 90

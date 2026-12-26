@@ -611,6 +611,16 @@ pub async fn cmd_get_folder_properties(
     }))
 }
 
+// The drive index represents these messages as one logical file. Treating a
+// part or encrypted payload as an ordinary file would allow accidental deletion.
+fn drive_internal_message(caption: &str) -> bool {
+    caption.starts_with("#teledisco-v1 index rev ")
+        || caption.starts_with("🔒 Tele2Drive (encrypted file)")
+        || (caption.starts_with("📁 /")
+            && (caption.contains(" (part ") || caption.contains(" (parte "))
+            && caption.ends_with(')'))
+}
+
 #[tauri::command]
 pub async fn cmd_get_files(
     folder_id: Option<i64>,
@@ -628,6 +638,7 @@ pub async fn cmd_get_files(
 
     let mut msgs = client.iter_messages(&peer);
     while let Some(msg) = msgs.next().await.map_err(|e| e.to_string())? {
+        if drive_internal_message(msg.text()) { continue; }
         if let Some(doc) = msg.media() {
             let (name, size, mime, ext) = match doc {
                 Media::Document(d) => {
@@ -681,6 +692,7 @@ pub async fn cmd_search_global(
     if let tl::enums::messages::Messages::Messages(msgs) = result {
         for msg in msgs.messages {
             if let tl::enums::Message::Message(m) = msg {
+                if drive_internal_message(&m.message) { continue; }
                 if let Some(tl::enums::MessageMedia::Document(d)) = m.media {
                     if let tl::enums::Document::Document(doc) = d.document.unwrap() {
                         let name = doc.attributes.iter().find_map(|a| match a {
@@ -707,6 +719,7 @@ pub async fn cmd_search_global(
     } else if let tl::enums::messages::Messages::Slice(msgs) = result {
         for msg in msgs.messages {
             if let tl::enums::Message::Message(m) = msg {
+                if drive_internal_message(&m.message) { continue; }
                 if let Some(tl::enums::MessageMedia::Document(d)) = m.media {
                     if let tl::enums::Document::Document(doc) = d.document.unwrap() {
                         let name = doc.attributes.iter().find_map(|a| match a {

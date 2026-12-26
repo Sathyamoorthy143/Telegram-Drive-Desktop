@@ -93,7 +93,7 @@ export function useTelegramConnection(onLogoutParent: () => void) {
 
 
     const handleLogout = async () => {
-        if (!await confirm({ title: "Sign Out", message: "Are you sure you want to sign out? This will disconnect your active session.", confirmText: "Sign Out", variant: 'danger' })) return;
+        if (!await confirm({ title: "Sign Out", message: "Are you sure you want to sign out? This will disconnect Telegram and your Windows drive. Finish all transfers first.", confirmText: "Sign Out", variant: 'danger' })) return;
 
         try {
             await callApi('cmd_logout');
@@ -105,9 +105,8 @@ export function useTelegramConnection(onLogoutParent: () => void) {
                 await store.save();
             }
             onLogoutParent();
-        } catch {
-            toast.error("Error signing out");
-            onLogoutParent();
+        } catch (error) {
+            toast.error("Could not sign out. " + String(error));
         }
     };
 

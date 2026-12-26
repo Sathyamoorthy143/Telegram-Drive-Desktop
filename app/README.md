@@ -2,6 +2,8 @@
 
 # 🚀 Telegram Drive
 
+[Windows drive setup, architecture and development guide](../docs/Unified_Drive_Guide.md)
+
 ### 🗂️ Turn Your Telegram Account Into Unlimited Cloud Storage
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)

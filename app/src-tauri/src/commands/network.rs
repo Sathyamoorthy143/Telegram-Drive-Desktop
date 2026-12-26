@@ -22,3 +22,29 @@ pub async fn cmd_is_network_available() -> Result<bool, String> {
     .await
     .map_err(|e| e.to_string())?
 }
+
+/// Keep release notices available before this fork has its own signing key.
+/// Only the numeric version crosses IPC. The release URL is fixed by the app.
+#[tauri::command]
+pub async fn cmd_release_notice(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let release: serde_json::Value = reqwest::Client::new()
+        .get("https://api.github.com/repos/Sathyamoorthy143/Telegram-Drive-Desktop/releases/latest")
+        .header("User-Agent", "Telegram-Drive-Desktop")
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|_| "Could not reach GitHub")?
+        .error_for_status()
+        .map_err(|_| "No published release available")?
+        .json()
+        .await
+        .map_err(|_| "Invalid release metadata")?;
+    let tag = release["tag_name"]
+        .as_str()
+        .unwrap_or("")
+        .trim_start_matches('v');
+    let Ok(version) = tag.parse() else {
+        return Ok(None);
+    };
+    Ok((app.package_info().version < version).then(|| tag.to_string()))
+}

@@ -1,4 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-shell';
+import config from '../../src-tauri/tauri.conf.json';
 import { check, Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 
@@ -25,6 +28,11 @@ export function useUpdateCheck() {
     const checkForUpdates = useCallback(async () => {
         setState(s => ({ ...s, checking: true, error: null }));
         try {
+            if (!config.plugins.updater.pubkey) {
+                const version = await invoke<string | null>('cmd_release_notice');
+                setState(s => ({ ...s, checking: false, available: !!version, version }));
+                return;
+            }
             const updateInfo = await check();
             if (updateInfo) {
                 setUpdate(updateInfo);
@@ -48,7 +56,10 @@ export function useUpdateCheck() {
     }, []);
 
     const downloadAndInstall = useCallback(async () => {
-        if (!update) return;
+        if (!update) {
+            await open('https://github.com/Sathyamoorthy143/Telegram-Drive-Desktop/releases/latest');
+            return;
+        }
 
         setState(s => ({ ...s, downloading: true, progress: 0 }));
         let downloaded = 0;
@@ -94,6 +105,7 @@ export function useUpdateCheck() {
 
     return {
         ...state,
+        noticeOnly: !config.plugins.updater.pubkey,
         checkForUpdates,
         downloadAndInstall,
         dismissUpdate,

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { HardDrive, Folder, Plus, RefreshCw, LogOut, Settings, ChevronRight, ChevronDown, Edit2, Scissors, Copy, Trash2, Info, Clipboard } from 'lucide-react';
+import { WindowsDrive } from '../drive/WindowsDrive';
 import { SidebarItem } from './SidebarItem';
 import { BandwidthWidget } from './BandwidthWidget';
 import { TelegramFolder, BandwidthStats, UserInfo } from '../../types';
@@ -244,6 +245,7 @@ export function Sidebar({
             </div>
 
             <nav className="flex-1 px-2 py-4 space-y-1 overflow-y-auto min-h-0">
+                <WindowsDrive account={userInfo?.id} />
                 <SidebarItem
                     icon={HardDrive}
                     label="Saved Messages"
