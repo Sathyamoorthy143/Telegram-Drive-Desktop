@@ -8,7 +8,7 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::Mutex;
 
 const INSTALL: &str =
-    "Install the Windows drive runtime with npm run drive:setup in the app directory.";
+    "Windows drive setup is required on this PC.";
 const CLOSED: &str =
     "Drive worker stopped. Check your installation and close duplicate app windows.";
 
@@ -21,6 +21,35 @@ struct Worker {
     lines: Lines<BufReader<ChildStdout>>,
 }
 
+fn drive_folder(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    if cfg!(debug_assertions) {
+        Ok(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../windows-drive"))
+    } else {
+        Ok(app.path().resource_dir().map_err(|e| e.to_string())?.join("drive"))
+    }
+}
+
+// Only run the bundled installer. No paths, flags or command text come from the UI.
+async fn setup_drive(app: &AppHandle) -> Result<Value, String> {
+    let folder = drive_folder(app)?;
+    if !folder.join("Setup-Drive.cmd").is_file() {
+        return Err("Setup files are missing. Reinstall Telegram Drive Unified.".into());
+    }
+    let windows = std::env::var_os("SystemRoot").ok_or("Windows directory unavailable.")?;
+    let exit = Command::new(std::path::PathBuf::from(windows).join("System32/cmd.exe"))
+        .args(["/D", "/C", "Setup-Drive.cmd"])
+        .current_dir(folder)
+        .creation_flags(0x00000010) // Visible console for installation prompts.
+        .status()
+        .await
+        .map_err(|_| "Could not open Windows drive setup.")?;
+    match exit.code() {
+        Some(0) => Ok(Value::Null),
+        Some(2) => Err("Setup cancelled. You can try again at any time.".into()),
+        _ => Err("Setup did not finish. Check Node.js, WinFsp and rclone, then retry.".into()),
+    }
+}
+
 impl Worker {
     fn start(app: &AppHandle, account: i64) -> Result<Self, String> {
         let root = app
@@ -30,14 +59,7 @@ impl Worker {
             .join("TelegramDrive");
         let runtime = root.join("runtime-v1");
         let node = runtime.join("node.exe");
-        let script = if cfg!(debug_assertions) {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../windows-drive/worker.cjs")
-        } else {
-            app.path()
-                .resource_dir()
-                .map_err(|e| e.to_string())?
-                .join("drive/worker.cjs")
-        };
+        let script = drive_folder(app)?.join("worker.cjs");
         if !node.is_file() || !runtime.join("rclone.exe").is_file() || !script.is_file() {
             return Err(INSTALL.into());
         }
@@ -118,6 +140,13 @@ pub async fn cmd_windows_drive(
     drive: tauri::State<'_, Drive>,
     telegram: tauri::State<'_, crate::TelegramState>,
 ) -> Result<Value, String> {
+    if action == "setup" {
+        let slot = drive.0.try_lock().map_err(|_| "Drive setup or another operation is active.")?;
+        if slot.is_some() {
+            return Err("Close the active drive before running setup.".into());
+        }
+        return setup_drive(&app).await;
+    }
     let mut slot = drive.0.lock().await;
     if action == "start" || action == "restore" {
         let client = telegram

@@ -1,6 +1,17 @@
 # Telegram Drive for Windows
 
-**Developer preview · 24 December 2026**
+**Windows x64 installer · 26 December 2026**
+
+## Install the built app
+
+Open [Windows drive checks on GitHub](https://github.com/Sathyamoorthy143/Telegram-Drive-Desktop/actions/workflows/windows-drive.yml), choose a successful run that includes the installer job, and download **Telegram-Drive-Unified-Windows-x64** under Artifacts while signed in. Extract the archive. Match the installer hash to the GitHub build log and run **Telegram-Drive-Unified-x64-Setup.exe**. This test build is unsigned. It has its own Windows app name and desktop profile. The optional drive runtime is shared with earlier unified development builds.
+
+1. Open **Telegram Drive Unified** and sign in using your Telegram developer application. See section 3 for account setup.
+2. Finish pending transfers and close standalone Tele2Drive. Open **Windows drive** in the sidebar. Click **Set up Windows drive** if prompted, then review the console prompt. Setup offers to install missing tools with Windows Package Manager and downloads the pinned Tele2Drive package locally. If Windows Package Manager is missing, install Node.js LTS x64 with npm, WinFsp and rclone x64 separately and restart the app.
+3. After the temporary drive test passes, authorize the same account in the drive panel. Choose a free letter and **Mount**. Test disposable files first. Exit using **Quit and unmount** in the tray.
+4. To repair an old runtime, quit the app and run `drive\Setup-Drive.cmd` in the installed app folder.
+
+Sections 1 and 2 below are for developers building from source. Installer users can skip to section 3.
 
 Keep your changes in **Sathyamoorthy143/Telegram-Drive-Desktop**. The existing desktop app remains the main program. Its Windows sidebar now includes a drive panel that can mount Telegram storage as a drive letter. The browser app, standalone web server, macOS and Linux clients retain their existing roles.
 

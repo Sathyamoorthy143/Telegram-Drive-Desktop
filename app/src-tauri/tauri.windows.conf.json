@@ -2,7 +2,14 @@
   "bundle": {
     "resources": {
       "../windows-drive/worker.cjs": "drive/worker.cjs",
-      "../windows-drive/adapter.cjs": "drive/adapter.cjs"
+      "../windows-drive/adapter.cjs": "drive/adapter.cjs",
+      "../windows-drive/package.json": "drive/package.json",
+      "../windows-drive/package-lock.json": "drive/package-lock.json",
+      "../windows-drive/install.cjs": "drive/install.cjs",
+      "../windows-drive/smoke.cjs": "drive/smoke.cjs",
+      "../windows-drive/Setup-Drive.cmd": "drive/Setup-Drive.cmd"
     }
-  }
+  },
+  "productName": "Telegram Drive Unified",
+  "identifier": "com.sathyamoorthy143.telegramdrive.unified"
 }

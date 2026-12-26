@@ -32,6 +32,8 @@ export function WindowsDrive({ account }: { account?: number }) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState('');
+  const [installing, setInstalling] = useState(false);
+  const [setupError, setSetupError] = useState('');
   const supported = isTauri() && /Windows/i.test(navigator.userAgent);
   useEffect(() => {
     if (!supported || !account) return;
@@ -42,7 +44,7 @@ export function WindowsDrive({ account }: { account?: number }) {
   }, [account, supported]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || installing || setupError) return;
     let live = true;
     let timer: number;
     async function poll(first: boolean) {
@@ -55,7 +57,7 @@ export function WindowsDrive({ account }: { account?: number }) {
     }
     poll(true);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [open]);
+  }, [open, installing, setupError]);
 
   // Keep the sidebar badge current after an automatic mount or unexpected exit.
   const listening = state !== null;
@@ -71,6 +73,14 @@ export function WindowsDrive({ account }: { account?: number }) {
   if (!supported) return null;
   const act: Act = async (action, args = {}) => {
     setError('');
+    if (action === 'setup') {
+      setInstalling(true);
+      setSetupError('');
+      try { await rpc<null>('setup'); }
+      catch (e) { setSetupError(String(e)); }
+      finally { setInstalling(false); }
+      return;
+    }
     try {
       const s = await rpc(action, args);
       if (action === 'signOut') { setOpen(false); setState(null); }
@@ -78,19 +88,19 @@ export function WindowsDrive({ account }: { account?: number }) {
     } catch (e) { setError(String(e)); }
   };
   return <>
-    <button type="button" disabled={!account} onClick={() => { setError(''); setOpen(true); }}
+    <button type="button" disabled={!account} onClick={() => { setError(''); setSetupError(''); setOpen(true); }}
       className="flex items-center gap-2.5 w-full px-3 py-2 rounded-lg hover:bg-telegram-hover text-sm disabled:opacity-50">
       <HardDrive size={17} className="text-telegram-primary" /> Windows drive
       {state?.mounted && <span className="ml-auto text-emerald-500">{state.mounted}:</span>}
     </button>
-    {open && createPortal(<DriveDialog state={state} act={act} error={error} close={() => {
+    {open && createPortal(<DriveDialog state={state} act={act} error={setupError || error} installing={installing} canSetup={!!setupError || error.startsWith("Windows drive setup")} close={() => {
       if (state?.status === 'qr') void act('cancelLogin');
       setOpen(false);
     }} />, document.body)}
   </>;
 }
 
-function DriveDialog({ state, act, error, close }: { state: State | null; act: Act; error: string; close: () => void }) {
+function DriveDialog({ state, act, error, close, installing, canSetup }: { installing: boolean; canSetup: boolean; state: State | null; act: Act; error: string; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<typeof tabs[number]>('Overview');
   useEffect(() => {
@@ -108,8 +118,13 @@ function DriveDialog({ state, act, error, close }: { state: State | null; act: A
     {ready && <nav className="flex gap-2">{tabs.map(t =>
       <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>{t}</button>)}</nav>}
     {(error || state?.problem) && <p role="alert">{error || state?.problem}</p>}
-    {!state ? <section><h3>{error ? 'Set up the drive on this PC' : 'Connecting…'}</h3>
-      {error && <p>Install WinFsp and rclone. In the repository’s app folder, run <code>npm run drive:setup</code> and reopen this panel.</p>}</section> :
+    {!state ? <section className="grid gap-3">
+      {installing ? <><h3>Setting up your drive…</h3><p>Follow the prompts in the Windows setup window. A temporary drive will open and close while setup checks it.</p></> :
+        canSetup ? <><h3>Set up the drive on this PC</h3>
+          <p>Close standalone Tele2Drive first. Setup can install Node.js, WinFsp and rclone, then download the pinned Tele2Drive engine for personal use. You may see Windows approval prompts.</p>
+          <div><button type="button" onClick={() => void act('setup')}>Set up Windows drive</button></div>
+        </> : <h3>{error ? 'Close this panel and try again after reconnecting.' : 'Connecting…'}</h3>}
+      </section> :
       !ready ? <Login state={state} act={act} /> :
       <div className="grid gap-3">
         {tab === 'Overview' && <Overview state={state} act={act} />}

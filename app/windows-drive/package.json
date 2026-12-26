@@ -2,6 +2,9 @@
   "name": "telegram-drive-windows-runtime",
   "private": true,
   "version": "1.0.0",
+  "scripts": {
+    "setup": "node install.cjs && node smoke.cjs"
+  },
   "dependencies": {
     "tele2drive": "https://codeload.github.com/dimzfrantic/Tele2Drive/tar.gz/4dc2b73a3426addabc7f0a7f5c1bb016c4d7e364"
   }

@@ -1,0 +1,25 @@
+Telegram Drive Unified for Windows 10 and 11 x64
+
+1. Extract the ZIP and run Telegram-Drive-Unified-x64-Setup.exe. This build is
+   unsigned. Check SHA256SUMS.txt against the GitHub Actions build log.
+2. Open Telegram Drive Unified. Sign in with your Telegram developer API ID
+   and hash from https://my.telegram.org and your own Telegram account.
+3. Wait for transfers in standalone Tele2Drive to finish, unmount and quit it.
+   In Telegram Drive Unified choose Windows drive > Set up Windows drive.
+   Follow the console prompts. Setup checks a temporary drive without Telegram.
+4. Select the same account again using the QR code or phone sign-in. Choose
+   a free drive letter and Mount. Test a disposable file in Explorer first.
+
+If Windows Package Manager is unavailable, install Node.js LTS x64 with npm,
+WinFsp and rclone x64 from their official websites. Restart the app and retry.
+An existing, working local runtime may skip setup. To repair it, quit the app
+from its tray menu, then run drive\Setup-Drive.cmd in the installation folder.
+
+Do not run two clients against one drive index. Deleting a file from a linked
+folder can delete its Telegram message. Keep independent backups. The app
+uses a separate local desktop profile. Telegram data remains shared.
+The Windows drive requires a separate Telegram device authorization.
+
+Tele2Drive by dimzfrantic, based on Xerife TeleDisco. Created by Xerife Tech.
+The optional drive engine is downloaded for personal use on the local PC.
+https://github.com/dimzfrantic/Tele2Drive/blob/4dc2b73a3426addabc7f0a7f5c1bb016c4d7e364/LICENSE
