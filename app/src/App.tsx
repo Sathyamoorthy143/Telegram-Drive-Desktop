@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthWizard } from "./components/AuthWizard";
 import { Dashboard } from "./components/Dashboard";
@@ -16,8 +17,33 @@ const queryClient = new QueryClient();
 
 function AppContent() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
   const { theme } = useTheme();
   const { available, version, downloading, progress, downloadAndInstall, dismissUpdate } = useUpdateCheck();
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+      setCheckingSession(false);
+      return;
+    }
+    let cancelled = false;
+    const checkSession = async () => {
+      try {
+        const connected = await invoke<boolean>("cmd_check_connection");
+        if (!cancelled && connected) {
+          setIsAuthenticated(true);
+        }
+      } catch {
+        // No saved session or reconnect failed — show login screen.
+      } finally {
+        if (!cancelled) setCheckingSession(false);
+      }
+    };
+    checkSession();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <main className="h-screen w-screen text-telegram-text overflow-hidden selection:bg-telegram-primary/30 relative">
@@ -30,7 +56,11 @@ function AppContent() {
         onDismiss={dismissUpdate}
       />
       <Toaster theme={theme} position="bottom-center" />
-      {isAuthenticated ? (
+      {checkingSession ? (
+        <div className="h-full w-full flex items-center justify-center">
+          <div className="w-8 h-8 border-2 border-telegram-primary border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : isAuthenticated ? (
         <Dashboard onLogout={() => setIsAuthenticated(false)} />
       ) : (
         <AuthWizard onLogin={() => setIsAuthenticated(true)} />
