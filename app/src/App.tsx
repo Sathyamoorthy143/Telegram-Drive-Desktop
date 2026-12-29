@@ -19,7 +19,7 @@ function AppContent() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
   const { theme } = useTheme();
-  const { available, version, downloading, progress, downloadAndInstall, dismissUpdate } = useUpdateCheck();
+  const { available, version, notes, downloading, progress, downloadAndInstall, dismissUpdate } = useUpdateCheck();
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
@@ -50,6 +50,7 @@ function AppContent() {
       <UpdateBanner
         available={available}
         version={version}
+        notes={notes}
         downloading={downloading}
         progress={progress}
         onUpdate={downloadAndInstall}

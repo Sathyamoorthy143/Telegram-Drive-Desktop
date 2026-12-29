@@ -9,6 +9,7 @@ interface UpdateState {
     progress: number;
     error: string | null;
     version: string | null;
+    notes: string | null;
 }
 
 export function useUpdateCheck() {
@@ -19,6 +20,7 @@ export function useUpdateCheck() {
         progress: 0,
         error: null,
         version: null,
+        notes: null,
     });
     const [update, setUpdate] = useState<Update | null>(null);
 
@@ -33,6 +35,7 @@ export function useUpdateCheck() {
                     checking: false,
                     available: true,
                     version: updateInfo.version,
+                    notes: updateInfo.body ?? null,
                 }));
             } else {
                 setState(s => ({ ...s, checking: false, available: false }));

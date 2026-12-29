@@ -30,11 +30,24 @@ jobs:
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: setup node
         uses: actions/setup-node@v4
         with:
           node-version: 20
+
+      - name: prepare release version and notes
+        id: release
+        shell: bash
+        run: |
+          BASE=$(node -p "const v=require('./app/package.json').version.split('.'); v[0]+'.'+v[1]")
+          PATCH=$(node -p "require('./app/package.json').version.split('.')[2]")
+          VERSION="${BASE}.$((PATCH + ${{ github.run_number }}))"
+          echo "Generated app version: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          node .github/scripts/prepare-release.mjs "$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -70,15 +83,7 @@ jobs:
           includeUpdaterJson: true
           tagName: v__VERSION__
           releaseName: 'Telegram Drive v__VERSION__'
-          releaseBody: |
-            ## Telegram Drive v__VERSION__
-            
-            ### Downloads
-            - **Windows:** Telegram Drive_%_x64-setup.exe
-            - **Linux:** Telegram Drive_%_amd64.AppImage
-            - **macOS:** Telegram Drive_%_aarch64.dmg
-            
-            Built with Tauri
+          releaseBody: ${{ steps.release.outputs.body }}
           releaseDraft: false
           prerelease: false
           projectPath: ./app
