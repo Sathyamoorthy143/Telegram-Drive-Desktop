@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { check, Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 
@@ -23,17 +23,24 @@ export function useUpdateCheck() {
         notes: null,
     });
     const [update, setUpdate] = useState<Update | null>(null);
+    // Version the user chose to skip for this session.
+    const skippedVersionRef = useRef<string | null>(null);
+    const lastCheckRef = useRef(0);
+    const downloadingRef = useRef(false);
 
     const checkForUpdates = useCallback(async () => {
+        if (downloadingRef.current) return;
+        lastCheckRef.current = Date.now();
         setState(s => ({ ...s, checking: true, error: null }));
         try {
             const updateInfo = await check();
             if (updateInfo) {
                 setUpdate(updateInfo);
+                const skipped = skippedVersionRef.current === updateInfo.version;
                 setState(s => ({
                     ...s,
                     checking: false,
-                    available: true,
+                    available: !skipped && !s.downloading,
                     version: updateInfo.version,
                     notes: updateInfo.body ?? null,
                 }));
@@ -53,6 +60,7 @@ export function useUpdateCheck() {
     const downloadAndInstall = useCallback(async () => {
         if (!update) return;
 
+        downloadingRef.current = true;
         setState(s => ({ ...s, downloading: true, progress: 0 }));
         let downloaded = 0;
         let contentLength = 0;
@@ -74,6 +82,7 @@ export function useUpdateCheck() {
 
             await relaunch();
         } catch (err: unknown) {
+            downloadingRef.current = false;
             const message = err instanceof Error ? err.message : 'Failed to install update';
             setState(s => ({
                 ...s,
@@ -84,15 +93,32 @@ export function useUpdateCheck() {
     }, [update]);
 
     const dismissUpdate = useCallback(() => {
-        setState(s => ({ ...s, available: false }));
-        setUpdate(null);
+        setState(s => {
+            skippedVersionRef.current = s.version;
+            return { ...s, available: false };
+        });
     }, []);
 
     useEffect(() => {
-        const timer = setTimeout(() => {
+        const initialTimer = setTimeout(() => {
             checkForUpdates();
         }, 5000);
-        return () => clearTimeout(timer);
+        // Like Chrome or VS Code: keep checking while the app stays open.
+        const interval = setInterval(() => {
+            checkForUpdates();
+        }, 30 * 60 * 1000);
+        const onFocus = () => {
+            // Throttle focus checks to once every 5 minutes.
+            if (Date.now() - lastCheckRef.current > 5 * 60 * 1000) {
+                checkForUpdates();
+            }
+        };
+        window.addEventListener('focus', onFocus);
+        return () => {
+            clearTimeout(initialTimer);
+            clearInterval(interval);
+            window.removeEventListener('focus', onFocus);
+        };
     }, [checkForUpdates]);
 
     return {
