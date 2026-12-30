@@ -220,11 +220,17 @@ pub struct AuthRequest {
 #[derive(Deserialize)]
 pub struct SignInRequest {
     pub code: String,
+    /// Login flow returned by `request-code` (`X-Login-Flow` header). Optional
+    /// for older clients, which fall back to the most recent flow.
+    #[serde(default)]
+    pub flow_id: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct CheckPasswordRequest {
     pub password: String,
+    #[serde(default)]
+    pub flow_id: Option<String>,
 }
 
 #[derive(Deserialize)]

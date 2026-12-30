@@ -72,6 +72,10 @@ pub struct CreateShareRequest {
     pub folder_id: Option<i64>,
     pub expiry_days: Option<i64>, // default 7
     pub password: Option<String>,
+    /// Optional download/view cap. None = unlimited.
+    pub max_views: Option<i32>,
+    /// Optional custom slug (unique). Falls back to the token in /s/{slug}.
+    pub custom_slug: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -145,6 +149,8 @@ pub async fn create_share(state: web::Data<AppState>, req: web::Json<CreateShare
     // that cannot be stored is refused rather than silently dropped.
     let password = req.password.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let password_hash = password.map(|p| crate::supabase_org::hash_org_password(p, &token));
+    let custom_slug = req.custom_slug.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
+    let max_views = req.max_views.filter(|v| *v > 0);
     // Best-effort Supabase row so links show up in list/revoke/views.
     // Failures (e.g. missing table) are logged, never fatal — unless a
     // password was requested, which must be enforceable to exist at all.
@@ -155,6 +161,8 @@ pub async fn create_share(state: web::Data<AppState>, req: web::Json<CreateShare
         "expires_at": expires_at,
         "views": 0,
         "password_hash": password_hash,
+        "custom_slug": custom_slug,
+        "max_views": max_views,
     });
     match supabase_req("POST", "shared_links", Some(row)).await {
         Ok(resp) if resp.status().is_success() => {}
@@ -219,7 +227,7 @@ pub async fn public_share(
             (mid, fid, None)
         }
         None => {
-            let resp = match supabase_req("GET", &format!("shared_links?token=eq.{}&select=*", token), None).await {
+            let resp = match supabase_req("GET", &format!("shared_links?or=(token.eq.{0},custom_slug.eq.{0})&select=*", token), None).await {
                 Ok(r) => r,
                 Err(e) => return HttpResponse::InternalServerError().body(e),
             };
@@ -308,6 +316,21 @@ pub async fn public_share(
             .unwrap_or(false);
         if !ok {
             return password_gate_page(&token, supplied.is_some());
+        }
+    }
+    // Enforce download/view cap (best effort — missing row means unlimited).
+    if let Ok(resp) = supabase_req("GET", &format!("shared_links?or=(token.eq.{0},custom_slug.eq.{0})&select=views,max_views", token), None).await {
+        if resp.status().is_success() {
+            if let Ok(rows) = resp.json::<Vec<serde_json::Value>>().await {
+                if let Some(row) = rows.into_iter().next() {
+                    let views = row.get("views").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if let Some(max) = row.get("max_views").and_then(|v| v.as_i64()) {
+                        if max > 0 && views >= max {
+                            return HttpResponse::Gone().body("Download limit reached");
+                        }
+                    }
+                }
+            }
         }
     }
     // stream file via Telegram

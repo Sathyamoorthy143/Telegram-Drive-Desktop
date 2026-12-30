@@ -1,5 +1,6 @@
 use actix_web::{web, HttpResponse, Responder};
 use grammers_client::media::Media;
+use sha2::{Sha256, Digest};
 use crate::auth::get_client;
 use crate::models::*;
 use crate::utils::resolve_peer_ref;
@@ -309,6 +310,47 @@ pub async fn search_files(
         files.retain(|f| f.created_at <= before);
     }
     HttpResponse::Ok().json(files)
+}
+
+pub async fn file_hash(
+    state: web::Data<AppState>,
+    path: web::Path<(i64, i32)>,
+) -> impl Responder {
+    let (fid, mid) = path.into_inner();
+    let fid_opt = if fid == 0 { None } else { Some(fid) };
+    let client = match crate::auth::get_client(&state).await {
+        Ok(c) => c,
+        Err(e) => return HttpResponse::Unauthorized().body(e),
+    };
+    let peer = match crate::utils::resolve_peer_ref(&client, fid_opt.or(crate::storage::main_id(&state)), &state.peer_cache).await {
+        Ok(p) => p,
+        Err(e) => return HttpResponse::InternalServerError().body(e),
+    };
+    let msgs = match client.get_messages_by_id(peer, &[mid]).await {
+        Ok(m) => m,
+        Err(e) => return HttpResponse::InternalServerError().body(e.to_string()),
+    };
+    let msg = match msgs.into_iter().flatten().next() {
+        Some(m) => m,
+        None => return HttpResponse::NotFound().body("Not found"),
+    };
+    let media = match msg.media() {
+        Some(m) => m,
+        None => return HttpResponse::NotFound().body("No media"),
+    };
+    let workers = crate::fast_transfer::worker_count_for(crate::tier::premium_cached(&state).await);
+    let stream = crate::fast_transfer::download_stream(&client, media, workers);
+    let mut stream = std::pin::pin!(stream);
+    use futures::StreamExt;
+    let mut hasher = Sha256::new();
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(b) => hasher.update(&b),
+            Err(e) => return HttpResponse::InternalServerError().body(e.to_string()),
+        }
+    }
+    let hex = hex::encode(hasher.finalize());
+    HttpResponse::Ok().json(serde_json::json!({ "hash": hex }))
 }
 
 pub async fn get_bandwidth() -> impl Responder {

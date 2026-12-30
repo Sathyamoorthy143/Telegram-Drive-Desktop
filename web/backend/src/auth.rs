@@ -1,4 +1,4 @@
-use actix_web::{web, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use grammers_client::Client;
 use grammers_session::storages::SqliteSession;
 use grammers_mtsender::SenderPool;
@@ -143,8 +143,12 @@ pub async fn check_connection(state: web::Data<AppState>) -> impl Responder {
 
 pub async fn request_code(
     state: web::Data<AppState>,
+    http_req: HttpRequest,
     req: web::Json<AuthRequest>,
 ) -> impl Responder {
+    if !crate::ratelimit::allow("login", &crate::ratelimit::client_ip(&http_req), 5.0, 0.1) {
+        return HttpResponse::TooManyRequests().body("Too many login attempts, please wait");
+    }
     let api_hash = if req.api_hash.trim().is_empty() {
         crate::settings::env_telegram_api_hash().unwrap_or_default()
     } else {
@@ -216,8 +220,15 @@ pub async fn request_code(
         match result
         {
             Ok(token) => {
-                *state.login_token.lock().await = Some(token);
-                return HttpResponse::Ok().json("code_sent");
+                // Each `request-code` gets its own flow id (returned in the
+                // `X-Login-Flow` response header) so concurrent logins from
+                // several devices do not clobber each other's OTP state.
+                let flow_id = uuid::Uuid::new_v4().to_string();
+                state.login_flows.lock().await.insert(flow_id.clone(), token);
+                *state.login_flow_current.lock().await = Some(flow_id.clone());
+                return HttpResponse::Ok()
+                    .insert_header(("X-Login-Flow", flow_id))
+                    .json("code_sent");
             }
             Err(e) => {
                 let m = e.to_string();
@@ -282,21 +293,38 @@ pub async fn request_code(
 
 pub async fn sign_in(
     state: web::Data<AppState>,
+    http_req: HttpRequest,
     req: web::Json<SignInRequest>,
 ) -> impl Responder {
+    if !crate::ratelimit::allow("signin", &crate::ratelimit::client_ip(&http_req), 10.0, 0.2) {
+        return HttpResponse::TooManyRequests().body("Too many sign-in attempts, please wait");
+    }
     let client = match get_client(&state).await {
         Ok(c) => c,
         Err(e) => return HttpResponse::InternalServerError().body(e),
     };
     // Take-and-restore (tokens are not Clone): a wrong/expired code must not
     // burn the token — the user retries with the same login session.
-    // Cleared only on success.
-    let token = { state.login_token.lock().await.take() };
+    // Cleared only on success. If the client omitted `flow_id`, use the most
+    // recent flow (or the legacy single slot).
+    let flow_id = match req.flow_id.clone().filter(|f| !f.trim().is_empty()) {
+        Some(f) => Some(f),
+        None => state.login_flow_current.lock().await.clone(),
+    };
+    let token = match &flow_id {
+        Some(fid) => state.login_flows.lock().await.remove(fid),
+        None => state.login_token.lock().await.take(),
+    };
     let token = match token {
         Some(t) => t,
         None => return HttpResponse::BadRequest().body("No login session: request a new code first"),
     };
     if req.code.trim().is_empty() {
+        // Put the token back so an empty submission doesn't burn the flow.
+        match &flow_id {
+            Some(fid) => { state.login_flows.lock().await.insert(fid.clone(), token); }
+            None => { *state.login_token.lock().await = Some(token); }
+        }
         return HttpResponse::BadRequest().body("Code is required");
     }
     match client.sign_in(&token, &req.code).await {
@@ -315,11 +343,23 @@ pub async fn sign_in(
             })
         }
         Err(grammers_client::SignInError::PasswordRequired(t)) => {
-            *state.password_token.lock().await = Some(t);
+            match &flow_id {
+                Some(fid) => {
+                    state.password_flows.lock().await.insert(fid.clone(), t);
+                    state.login_flows.lock().await.insert(fid.clone(), token);
+                }
+                None => {
+                    *state.password_token.lock().await = Some(t);
+                    *state.login_token.lock().await = Some(token);
+                }
+            }
             // Keep the login token too: a later wrong 2FA password must still
             // allow recovery via re-entering the SMS code.
-            *state.login_token.lock().await = Some(token);
-            HttpResponse::Ok().json(AuthResult {
+            let mut resp = HttpResponse::Ok();
+            if let Some(fid) = &flow_id {
+                resp.insert_header(("X-Login-Flow", fid.clone()));
+            }
+            resp.json(AuthResult {
                 success: false,
                 next_step: Some("password".into()),
                 error: None,
@@ -329,7 +369,10 @@ pub async fn sign_in(
             // Restore the token: only a successful sign-in consumes it.
             // (PasswordToken below can't be restored — grammers consumes it —
             // but the retained login token makes recovery a re-code, not a restart.)
-            *state.login_token.lock().await = Some(token);
+            match &flow_id {
+                Some(fid) => { state.login_flows.lock().await.insert(fid.clone(), token); }
+                None => { *state.login_token.lock().await = Some(token); }
+            }
             let m = e.to_string();
             let friendly = if m.contains("SESSION_PASSWORD_NEEDED") || m.contains("PasswordRequired") {
                 "Two-factor authentication is enabled for this account.".into()
@@ -349,8 +392,12 @@ pub async fn sign_in(
 
 pub async fn check_password(
     state: web::Data<AppState>,
+    http_req: HttpRequest,
     req: web::Json<CheckPasswordRequest>,
 ) -> impl Responder {
+    if !crate::ratelimit::allow("password", &crate::ratelimit::client_ip(&http_req), 5.0, 0.1) {
+        return HttpResponse::TooManyRequests().body("Too many password attempts, please wait");
+    }
     let client = match get_client(&state).await {
         Ok(c) => c,
         Err(e) => return HttpResponse::InternalServerError().body(e),
@@ -358,7 +405,14 @@ pub async fn check_password(
     // NOTE: grammers consumes PasswordToken on check, so a wrong password
     // still burns it — but the retained login token (above) reduces recovery
     // to re-entering the SMS code instead of restarting from the phone number.
-    let pw = { state.password_token.lock().await.take() };
+    let flow_id = match req.flow_id.clone().filter(|f| !f.trim().is_empty()) {
+        Some(f) => Some(f),
+        None => state.login_flow_current.lock().await.clone(),
+    };
+    let pw = match &flow_id {
+        Some(fid) => state.password_flows.lock().await.remove(fid),
+        None => state.password_token.lock().await.take(),
+    };
     let pw = match pw {
         Some(t) => t,
         None => return HttpResponse::BadRequest().body("No password session: sign in again first"),
@@ -368,7 +422,11 @@ pub async fn check_password(
     }
     match client.check_password(pw, &req.password).await {
         Ok(_) => {
-            *state.password_token.lock().await = None;
+            // Flow is complete: drop its login/password state.
+            if let Some(fid) = &flow_id {
+                state.password_flows.lock().await.remove(fid);
+                state.login_flows.lock().await.remove(fid);
+            }
             crate::auth_org::clear_master_cache(&state);
             if let Ok(me) = client.get_me().await {
                 let uid = me.id().bare_id().unwrap_or(0) as i64;
@@ -447,6 +505,17 @@ pub async fn logout(state: web::Data<AppState>) -> impl Responder {
     *state.client.lock().await = None;
     *state.login_token.lock().await = None;
     *state.password_token.lock().await = None;
+    state.login_flows.lock().await.clear();
+    state.password_flows.lock().await.clear();
+    *state.login_flow_current.lock().await = None;
+    // Revoke every master device session as well (best effort).
+    let _ = crate::sessions::revoke_all_for_subject(
+        crate::sessions::MASTER_SCOPE,
+        crate::sessions::MASTER_SUBJECT,
+        "",
+        None,
+    )
+    .await;
     *state.api_id.lock().await = None;
     crate::utils::clear_peer_cache(&state.peer_cache).await;
     clear_saved_session_files();

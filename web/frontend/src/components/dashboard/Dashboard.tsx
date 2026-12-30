@@ -41,6 +41,7 @@ import { PropertiesModal } from './PropertiesModal';
 import { AllVersionsModal } from './AllVersionsModal';
 import { StorageInsights } from './StorageInsights';
 import { DuplicateFinder } from './DuplicateFinder';
+import { ShareResultModal } from './ShareResultModal';
 import { LockScreen } from '../LockScreen';
 import { OrgMembersPanel } from '../org/OrgMembersPanel';
 import { OrgActivityPanel } from '../org/OrgActivityPanel';
@@ -152,6 +153,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     const [showAlerts, setShowAlerts] = useState(false);
     const [showInsights, setShowInsights] = useState(false);
     const [showDuplicates, setShowDuplicates] = useState(false);
+    const [shareUrl, setShareUrl] = useState<string | null>(null);
     const alertsExpiredToastShown = useRef(false);
     useEffect(() => {
         if (alertsExpired && !alertsExpiredToastShown.current) {
@@ -774,19 +776,34 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                 title: 'Share file',
                 message: `Create a 7-day link for "${file.name}". Optional password below (empty = open link).`,
                 placeholder: 'Link password (optional)',
-                confirmLabel: 'Copy link',
+                confirmLabel: 'Next',
             });
-            // Cancelled prompt returns null — abort without creating a link.
             if (password === null) return;
+            const maxViewsRaw = await askPrompt({
+                title: 'Max views (optional)',
+                message: 'Limit how many times the link can be downloaded. Empty = unlimited.',
+                placeholder: 'e.g. 10',
+                confirmLabel: 'Next',
+            });
+            if (maxViewsRaw === null) return;
+            const maxViews = maxViewsRaw?.trim() ? Number(maxViewsRaw.trim()) : undefined;
+            const customSlug = await askPrompt({
+                title: 'Custom slug (optional)',
+                message: 'Custom link path, e.g. my-file. Empty = auto.',
+                placeholder: 'my-file',
+                confirmLabel: 'Create',
+            });
+            if (customSlug === null) return;
             const res: any = await api.createShare(
                 file.id,
                 file.folder_id ?? activeFolderId ?? undefined,
                 7,
                 password?.trim() || undefined,
+                maxViews,
+                customSlug?.trim() || undefined,
             );
             const url = res.url || `${window.location.origin}/s/${res.token}`;
-            await navigator.clipboard.writeText(url);
-            toast.success(`Share link copied: ${url}`);
+            setShareUrl(url);
             api.logActivity('share', url, file.name).catch(()=>{});
         } catch (e: any) { toast.error(`Share failed: ${e.message}`); }
     }, [activeFolderId, askPrompt]);
@@ -1461,6 +1478,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                         onClose={() => setShowInsights(false)}
                     />
                 )}
+                {shareUrl && <ShareResultModal url={shareUrl} onClose={() => setShareUrl(null)} />}
                 {showDuplicates && (
                     <DuplicateFinder
                         folderId={activeFolderId}

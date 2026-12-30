@@ -115,7 +115,14 @@ pub async fn master_unlock(
     req: HttpRequest,
     body: web::Json<PasswordBody>,
 ) -> impl Responder {
-    let ip = req.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
+    let ip = crate::ratelimit::client_ip(&req);
+    // Coarse IP budget in front of the per-account lockout (credential stuffing
+    // across usernames): 10 attempts burst, one refill per 6 seconds.
+    if !crate::ratelimit::allow("master-unlock", &ip, 10.0, 10.0 / 60.0) {
+        return HttpResponse::TooManyRequests()
+            .insert_header(("Retry-After", "60"))
+            .body("Too many attempts — try again shortly");
+    }
     let key = format!("{}:master", ip);
     {
         let mut tracker = state.unlock_attempts.lock().await;
@@ -135,7 +142,38 @@ pub async fn master_unlock(
     match evaluate_master_unlock(stored.as_deref(), &body.password, &uid.to_string()) {
         Ok(()) => {
             state.unlock_attempts.lock().await.record(&key, true);
-            HttpResponse::Ok().json(serde_json::json!({ "ok": true }))
+            // Issue a per-device session so web, desktop and mobile can stay
+            // signed in concurrently and be revoked independently.
+            let platform = crate::ratelimit::device_platform(&req);
+            let device_name = crate::ratelimit::device_name(&req);
+            match crate::sessions::issue_session(
+                crate::sessions::MASTER_SCOPE,
+                crate::sessions::MASTER_SUBJECT,
+                "",
+                "owner",
+                "master",
+                &device_name,
+                &platform,
+            )
+            .await
+            {
+                Ok((token, sess)) => HttpResponse::Ok().json(serde_json::json!({
+                    "ok": true,
+                    "token": token,
+                    "device_id": sess.id,
+                })),
+                Err(e) => {
+                    // Legacy deployments without Supabase cannot persist device
+                    // tokens; keep the unlock working through the implicit
+                    // Telegram session.
+                    log::warn!("master device session not issued: {}", e);
+                    HttpResponse::Ok().json(serde_json::json!({
+                        "ok": true,
+                        "token": serde_json::Value::Null,
+                        "device_id": serde_json::Value::Null,
+                    }))
+                }
+            }
         }
         Err(e) => {
             state.unlock_attempts.lock().await.record(&key, false);

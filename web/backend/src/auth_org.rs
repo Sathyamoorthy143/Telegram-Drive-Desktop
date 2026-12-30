@@ -149,11 +149,32 @@ pub async fn org_session_from_req(
     req: &HttpRequest,
 ) -> Option<OrgSession> {
     let tok = extract_org_token(req)?;
-    session_from_token(state, &tok).await
+    // 1. Legacy in-memory session (no-Supabase deployments / pre-migration tokens).
+    if let Some(sess) = session_from_token(state, &tok).await {
+        return Some(sess);
+    }
+    // 2. DB-backed device session (multi-device; survives restarts). Role
+    //    freshness and last_seen maintenance are handled by sessions.rs.
+    if let crate::sessions::TokenState::Valid(ds) = crate::sessions::identity_from_request(req).await {
+        if ds.subject_type == crate::sessions::ORG_SUBJECT {
+            let now = now_unix();
+            return Some(OrgSession {
+                token: tok,
+                org_id: ds.scope.clone(),
+                member_id: ds.subject(),
+                username: ds.username.clone().unwrap_or_default(),
+                role: ds.role.clone().unwrap_or_else(|| "viewer".into()),
+                issued_at: now,
+                role_checked_at: now,
+            });
+        }
+    }
+    None
 }
 
 /// Master-admin verdict with the failure reason preserved, so callers can
 /// tell "signed out" (re-login) apart from "Telegram unreachable" (retry).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MasterCheck {
     Authorized,
     Unauthorized,
@@ -342,11 +363,38 @@ pub async fn check_folder_access(
     }
 }
 
+/// Master verdict for a specific request: a valid master *device token*
+/// (`Authorization: Bearer <token>`, scope `master`) authorizes immediately;
+/// otherwise fall back to the implicit Telegram session probe.
+pub async fn master_access_for_req(
+    state: &web::Data<AppState>,
+    req: &HttpRequest,
+    cache: &mut Option<MasterCheck>,
+) -> MasterCheck {
+    if let Some(verdict) = cache {
+        return *verdict;
+    }
+    let verdict = if let crate::sessions::TokenState::Valid(ds) =
+        crate::sessions::identity_from_request(req).await
+    {
+        if ds.is_master() {
+            MasterCheck::Authorized
+        } else {
+            check_master(state).await
+        }
+    } else {
+        check_master(state).await
+    };
+    *cache = Some(verdict);
+    verdict
+}
+
 /// Require `min_role` in `org_id`. Master admin bypasses as owner.
 /// Returns the resolved session (synthetic owner session for master).
 /// The master probe runs at most once per request (cached), and applies
-/// uniformly: a live master Telegram session bypasses regardless of which
-/// (possibly stale or low-privilege) org token was presented.
+/// uniformly: a live master Telegram session or a valid master device token
+/// bypasses regardless of which (possibly stale or low-privilege) org token
+/// was presented.
 pub async fn require_org_role(
     state: &web::Data<AppState>,
     req: &HttpRequest,
@@ -357,11 +405,12 @@ pub async fn require_org_role(
     if !valid_org_id(org_id) {
         return Err(HttpResponse::BadRequest().body("invalid org id format"));
     }
+    let mut master_cache: Option<MasterCheck> = None;
     if let Some(sess) = org_session_from_req(state, req).await {
         if sess.org_id == org_id && supabase_org::role_satisfies(&sess.role, min_role) {
             return Ok(sess);
         }
-        match check_master(state).await {
+        match master_access_for_req(state, req, &mut master_cache).await {
             MasterCheck::Authorized => return Ok(synthetic_master_session(org_id)),
             MasterCheck::TransportUnavailable => {
                 return Err(HttpResponse::ServiceUnavailable()
@@ -375,7 +424,7 @@ pub async fn require_org_role(
         return Err(HttpResponse::Forbidden()
             .body(format!("Insufficient permissions. Required role: {}", min_role)));
     }
-    match check_master(state).await {
+    match master_access_for_req(state, req, &mut master_cache).await {
         MasterCheck::Authorized => Ok(synthetic_master_session(org_id)),
         MasterCheck::TransportUnavailable => Err(HttpResponse::ServiceUnavailable()
             .body("Telegram temporarily unreachable — retry shortly")),
@@ -445,8 +494,21 @@ pub async fn org_login(
     body: web::Json<OrgLoginRequest>,
 ) -> impl Responder {
     let org_id = path.into_inner();
+    if !valid_org_id(&org_id) {
+        return HttpResponse::BadRequest().body("invalid org id format");
+    }
     if !supabase_org::is_configured() {
         return HttpResponse::ServiceUnavailable().body("Org auth unavailable (Supabase not configured)");
+    }
+    // Per-IP + per-account throttling in front of the password check.
+    let ip = crate::ratelimit::client_ip(&req);
+    let acct = format!("{}:{}", ip, body.username.trim().to_lowercase());
+    if !crate::ratelimit::allow("org-login-ip", &ip, 20.0, 20.0 / 60.0)
+        || !crate::ratelimit::allow("org-login-acct", &acct, 8.0, 8.0 / 60.0)
+    {
+        return HttpResponse::TooManyRequests()
+            .insert_header(("Retry-After", "60"))
+            .body("Too many login attempts — try again shortly");
     }
     let typed_username = body.username.trim();
     let member = match supabase_org::get_org_member_by_username(&org_id, typed_username).await {
@@ -464,24 +526,44 @@ pub async fn org_login(
     if !supabase_org::verify_org_password(&body.password, &member.username, &hash) {
         return HttpResponse::Unauthorized().body("Invalid username or password");
     }
-    let token = new_token();
-    let now = now_unix();
-    let sess = OrgSession {
-        token: token.clone(),
-        org_id: org_id.clone(),
-        member_id: member.id.clone(),
-        username: member.username.clone(),
-        role: member.role.clone(),
-        issued_at: now,
-        role_checked_at: now,
+    // Multi-device: every login gets its own session; other devices stay
+    // signed in. DB-backed when Supabase is reachable (survives restarts and
+    // can be revoked per device); falls back to the legacy in-memory store.
+    let platform = crate::ratelimit::device_platform(&req);
+    let device_name = crate::ratelimit::device_name(&req);
+    let mut db_device_id: Option<String> = None;
+    let token = match crate::sessions::issue_session(
+        &org_id,
+        crate::sessions::ORG_SUBJECT,
+        &member.id,
+        &member.role,
+        &member.username,
+        &device_name,
+        &platform,
+    )
+    .await
+    {
+        Ok((tok, ds)) => {
+            db_device_id = Some(ds.id);
+            tok
+        }
+        Err(e) => {
+            log::warn!("org login: device session not persisted (using in-memory fallback): {}", e);
+            let token = new_token();
+            let now = now_unix();
+            let sess = OrgSession {
+                token: token.clone(),
+                org_id: org_id.clone(),
+                member_id: member.id.clone(),
+                username: member.username.clone(),
+                role: member.role.clone(),
+                issued_at: now,
+                role_checked_at: now,
+            };
+            state.org_sessions.lock().await.insert(token.clone(), sess);
+            token
+        }
     };
-    let replaced = {
-        let mut store = state.org_sessions.lock().await;
-        let n = revoke_sessions_for_member(&mut store, &org_id, &member.id);
-        store.insert(token.clone(), sess.clone());
-        n
-    };
-    let ip = req.peer_addr().map(|a| a.ip().to_string());
     let ua = req
         .headers()
         .get(actix_web::http::header::USER_AGENT)
@@ -493,13 +575,19 @@ pub async fn org_login(
         "login",
         "org_member",
         &member.id,
-        serde_json::json!({ "username": member.username, "replaced_sessions": replaced }),
-        ip,
+        serde_json::json!({
+            "username": member.username,
+            "device_id": db_device_id,
+            "platform": platform,
+            "device_name": device_name,
+        }),
+        Some(ip),
         ua,
     )
     .await;
     HttpResponse::Ok().json(serde_json::json!({
         "token": token,
+        "device_id": db_device_id,
         "org_id": org_id,
         "member_id": member.id,
         "username": member.username,
@@ -514,6 +602,8 @@ pub async fn org_logout(
     path: web::Path<String>,
 ) -> impl Responder {
     let org_id = path.into_inner();
+    // Revoke only the device session presented on this request; sibling
+    // devices of the same member stay signed in.
     if let Some(tok) = extract_org_token(&req) {
         let mut store = state.org_sessions.lock().await;
         if let Some(sess) = store.get(&tok) {
@@ -522,6 +612,11 @@ pub async fn org_logout(
             }
         }
         store.remove(&tok);
+    }
+    if let Some(raw) = crate::sessions::presented_token(&req) {
+        if let Err(e) = crate::sessions::revoke_by_token(&raw).await {
+            log::warn!("org logout: device session revoke failed: {}", e);
+        }
     }
     HttpResponse::Ok().json(true)
 }

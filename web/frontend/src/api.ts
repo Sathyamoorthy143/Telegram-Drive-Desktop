@@ -10,8 +10,29 @@ import {
   type PendingUploadSession,
 } from './lib/uploadSession';
 
+import {
+  getDeviceToken,
+  setDeviceToken,
+  devicePlatform,
+  deviceName,
+  notifySessionRevoked,
+  SESSION_REVOKED_EVENT,
+  type DeviceSessionInfo,
+  type DeviceRow,
+} from './lib/session';
+
+export { SESSION_REVOKED_EVENT };
+export type { DeviceSessionInfo, DeviceRow };
+
 const LEGACY_ORG_TOKEN_KEY = 'td_org_token';
 const orgTokenKey = (orgId: string) => `td_org_token_${orgId}`;
+
+/** Login flow id returned by `request-code` in the `X-Login-Flow` header. */
+let _loginFlowId: string | null = null;
+
+export function getLoginFlowId(): string | null {
+  return _loginFlowId;
+}
 
 /**
  * Per-org token slots: staying signed into sdpk no longer wipes (or leaks
@@ -92,6 +113,12 @@ export async function api<T>(method: string, path: string, body?: any, options?:
   // context — other orgs' tokens are never attached.
   const orgToken = getOrgToken();
   if (orgToken) headers['X-Org-Token'] = orgToken;
+  // Master device session token: only attached outside org-token context so
+  // an org request never carries the master credential by accident.
+  const deviceToken = !orgToken ? getDeviceToken() : null;
+  if (deviceToken) headers['Authorization'] = `Bearer ${deviceToken}`;
+  headers['X-Device-Platform'] = devicePlatform();
+  headers['X-Device-Name'] = deviceName();
   // Subdomain-first routing hint (backend also accepts ?subdomain=).
   if (_currentOrgSlug) headers['X-Org-Subdomain'] = _currentOrgSlug;
 
@@ -105,12 +132,22 @@ export async function api<T>(method: string, path: string, body?: any, options?:
     signal: options?.signal,
   });
   const elapsed = (performance.now() - started).toFixed(1);
+  const flowHeader = res.headers.get('x-login-flow');
+  if (flowHeader) _loginFlowId = flowHeader;
   const contentType = res.headers.get('content-type') ?? '';
   const bodyText = await res.text();
   if (!res.ok) {
     const err = new Error(bodyText || `API Error ${res.status}`) as Error & { status: number };
     err.status = res.status;
     console.warn(`← ${method} ${url} ${res.status} [${elapsed}ms] ${contentType}`, err.message.slice(0, 160));
+    // A 401 on a request that presented a device token means the session was
+    // revoked or expired: drop it and let the app return to sign-in.
+    if (res.status === 401 && (deviceToken || orgToken)) {
+      const revoked = /revoked|expired/i.test(bodyText);
+      if (deviceToken && revoked) setDeviceToken(null);
+      if (orgToken && revoked) setOrgToken(null);
+      notifySessionRevoked(deviceToken ? 'master' : 'org');
+    }
     throw err;
   }
   console.debug(`← ${method} ${url} ${res.status} [${elapsed}ms] ${contentType} ${bodyText.slice(0, 120)}`);
@@ -144,10 +181,16 @@ export const requestCode = (phone: string, api_id: number, api_hash: string) =>
   api<string>('POST', '/api/auth/request-code', { phone, api_id, api_hash });
 
 export const signIn = (code: string) =>
-  api<{ success: boolean; next_step?: string; error?: string }>('POST', '/api/auth/sign-in', { code });
+  api<{ success: boolean; next_step?: string; error?: string }>('POST', '/api/auth/sign-in', {
+    code,
+    flow_id: _loginFlowId ?? undefined,
+  });
 
 export const checkPassword = (password: string) =>
-  api<{ success: boolean; next_step?: string; error?: string }>('POST', '/api/auth/check-password', { password });
+  api<{ success: boolean; next_step?: string; error?: string }>('POST', '/api/auth/check-password', {
+    password,
+    flow_id: _loginFlowId ?? undefined,
+  });
 
 export const getUserInfo = () =>
   api<{ id: number; first_name: string; last_name?: string; username?: string; phone?: string }>('GET', '/api/auth/user-info');
@@ -301,6 +344,9 @@ export const getBandwidth = () => {
   return api<{ up_bytes: number; down_bytes: number }>('GET', '/api/bandwidth');
 };
 
+export const getFileHash = (folder_id: number, message_id: number) =>
+  api<{ hash: string }>('GET', `/api/files/${folder_id || 0}/${message_id}/hash`);
+
 export const scanFolders = () => {
   const orgId = getOrgContext();
   if (orgId) return scanOrgFolders(orgId);
@@ -415,9 +461,9 @@ export const setTags = (message_id: number, tags: string[], folder_id?: number) 
   return api<boolean>('PUT', '/api/meta/tags', { message_id, folder_id, tags });
 };
 
-export const createShare = (message_id: number, folder_id: number, expires_in?: number, password?: string) => {
+export const createShare = (message_id: number, folder_id: number, expires_in?: number, password?: string, max_views?: number, custom_slug?: string) => {
   requireNoOrgContext('Share links');
-  return api<{ url: string }>('POST', '/api/share', { message_id, folder_id, expiry_days: expires_in, password });
+  return api<{ url: string; token: string }>('POST', '/api/share', { message_id, folder_id, expiry_days: expires_in, password, max_views, custom_slug });
 };
 
 export const getShareUrl = (share_id: string) =>
@@ -826,6 +872,9 @@ export const uploadFileWithProgress = (file: File, folder_id?: number, options?:
 
 // ---- Multi-org platform ----
 
+export const getSchemaCheck = () =>
+  api<{ supabase_configured: boolean; tables: { table: string; exists: boolean; error?: string }[]; healthy: boolean }>('GET', '/api/schema/check');
+
 export const getBackendCaps = () =>
   api<{ version: string; commit: string; org_platform?: boolean; tg_env?: { api_id: boolean; api_hash: boolean; phone: boolean } }>('GET', '/api/version');
 
@@ -845,8 +894,27 @@ export const getMasterUnlockStatus = () =>
 export const setMasterPassword = (password: string) =>
   api<{ ok: boolean }>('POST', '/api/admin/master-password', { password });
 
-export const unlockMaster = (password: string) =>
-  api<{ ok: boolean }>('POST', '/api/admin/master-unlock', { password });
+export const unlockMaster = async (password: string) => {
+  const res = await api<{ ok: boolean; token?: string | null; device_id?: string | null }>(
+    'POST', '/api/admin/master-unlock', { password });
+  if (res.token) setDeviceToken(res.token);
+  return res;
+};
+
+// ---- Device sessions (multi-device) ----
+
+export const getAuthSession = () => api<DeviceSessionInfo>('GET', '/api/auth/session');
+
+export const getDevices = () => api<DeviceRow[]>('GET', '/api/auth/devices');
+
+export const revokeDevice = (deviceId: string) =>
+  api<{ ok: boolean; device_id: string }>('DELETE', `/api/auth/devices/${encodeURIComponent(deviceId)}`);
+
+export const logoutDevice = () =>
+  api<{ ok: boolean }>('POST', '/api/auth/logout-device');
+
+export const logoutAllDevices = (keepCurrent = true) =>
+  api<{ ok: boolean; revoked: number }>('POST', `/api/auth/logout-all?keep_current=${keepCurrent ? 'true' : 'false'}`);
 
 export const resolveOrg = (name: string) =>
   api<{ org_id: string; display_name: string }>(
@@ -927,9 +995,17 @@ export function isOrgAuthError(err: unknown): boolean {
   return m.includes('unauthorized') || m.includes('authentication required') || m.includes('api error 401');
 }
 
-export const orgLogin = (orgId: string, username: string, password: string) =>
-  api<{ token: string; org_id: string; member_id: string; username: string; role: string }>(
+export const orgLogin = async (orgId: string, username: string, password: string) => {
+  // Drop any stale token for this org before logging in: a revoked token
+  // attached to the login request would be rejected by the device-auth
+  // middleware before the credentials are even checked.
+  setOrgToken(null, orgId);
+  try { localStorage.removeItem(LEGACY_ORG_TOKEN_KEY); } catch {}
+  const res = await api<{ token: string; device_id?: string | null; org_id: string; member_id: string; username: string; role: string }>(
     'POST', `/api/org/${orgId}/login`, { username, password });
+  if (res.token) setOrgToken(res.token, orgId);
+  return res;
+};
 
 export const orgLogout = (orgId: string) =>
   api<boolean>('POST', `/api/org/${orgId}/logout`);

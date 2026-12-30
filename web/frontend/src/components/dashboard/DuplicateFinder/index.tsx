@@ -50,6 +50,8 @@ export function DuplicateFinder({ folderId, onClose, onTrashChanged }: Duplicate
   /** Per-group index of the item to KEEP; every other copy is trashable. */
   const [keepIdx, setKeepIdx] = useState<Record<string, number>>({});
   const [trashing, setTrashing] = useState<string | null>(null);
+  const [hashes, setHashes] = useState<Record<string, string>>({});
+  const [deepScanning, setDeepScanning] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -66,9 +68,46 @@ export function DuplicateFinder({ folderId, onClose, onTrashChanged }: Duplicate
     }
   };
 
+  const deepScan = async () => {
+    if (!files) return;
+    setDeepScanning(true);
+    const next: Record<string, string> = {};
+    const targets = files.filter((f) => f.type !== 'folder');
+    const limit = 4;
+    for (let i = 0; i < targets.length; i += limit) {
+      await Promise.all(targets.slice(i, i + limit).map(async (f) => {
+        try {
+          const res = await api.getFileHash(f.folder_id ?? folderId ?? 0, f.id);
+          next[`${f.folder_id ?? folderId ?? 0}:${f.id}`] = res.hash;
+        } catch {}
+      }));
+    }
+    setHashes(next);
+    setDeepScanning(false);
+  };
+
   useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [folderId]);
 
-  const groups = useMemo(() => (files ? findDuplicateGroups(files) : []), [files]);
+  const groups = useMemo(() => {
+    if (!files) return [];
+    if (Object.keys(hashes).length > 0) {
+      const byKey = new Map<string, any[]>();
+      for (const f of files) {
+        if (f.type === 'folder') continue;
+        const h = hashes[`${f.folder_id ?? folderId ?? 0}:${f.id}`];
+        if (!h) continue;
+        const list = byKey.get(h);
+        if (list) list.push(f); else byKey.set(h, [f]);
+      }
+      const out: DuplicateGroup[] = [];
+      for (const [key, items] of byKey) {
+        if (items.length < 2) continue;
+        out.push({ key: `hash:${key}`, items, freeableBytes: (Number(items[0].size) || 0) * (items.length - 1) });
+      }
+      return out.sort((a, b) => b.freeableBytes - a.freeableBytes);
+    }
+    return findDuplicateGroups(files);
+  }, [files, hashes, folderId]);
   const totalFreeable = groups.reduce((s, g) => s + g.freeableBytes, 0);
 
   /** Trash every copy in the group except the kept one. */
@@ -109,6 +148,9 @@ export function DuplicateFinder({ folderId, onClose, onTrashChanged }: Duplicate
                 : 'No duplicates found'}
             </p>
           </div>
+          <button onClick={deepScan} disabled={deepScanning || loading} className="text-xs px-2.5 py-1 rounded-lg bg-telegram-hover text-telegram-subtext hover:text-telegram-text disabled:opacity-50" title="Compare by content hash">
+            {deepScanning ? 'Hashing…' : 'Deep scan'}
+          </button>
           <button onClick={load} disabled={loading} className="p-2 rounded-lg hover:bg-telegram-hover text-telegram-subtext" title="Rescan" aria-label="Rescan for duplicates">
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>

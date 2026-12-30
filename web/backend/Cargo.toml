@@ -17,7 +17,6 @@ grammers-mtsender = "0.10"
 grammers-tl-types = "0.10"
 tokio-util = { version = "0.7", features = ["codec", "io"] }
 bytes = "1"
-walkdir = "2"
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
 base64 = "0.21"

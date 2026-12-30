@@ -156,3 +156,50 @@ pub async fn empty_trash(state: web::Data<AppState>) -> impl Responder {
     let _ = supabase_req("DELETE", "trash_items?message_id=gt.0", None).await;
     HttpResponse::Ok().json(true)
 }
+
+use std::time::Duration;
+
+/// Purge trash items older than `retention_days`. Returns count purged.
+pub async fn purge_expired(state: &actix_web::web::Data<AppState>, retention_days: i64) -> usize {
+    if !crate::supabase_org::is_configured() {
+        return 0;
+    }
+    let cutoff = chrono::Utc::now() - chrono::Duration::days(retention_days);
+    let cutoff_str = cutoff.to_rfc3339();
+    let path = format!("trash_items?select=*&deleted_at=lt.{}", cutoff_str);
+    let resp = match supabase_req("GET", &path, None).await {
+        Ok(r) if r.status().is_success() => r,
+        _ => return 0,
+    };
+    let items: Vec<serde_json::Value> = resp.json().await.unwrap_or_default();
+    let client = crate::auth::get_client(state).await.ok();
+    let mut count = 0;
+    for it in &items {
+        let mid = it.get("message_id").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        let fid = it.get("folder_id").and_then(|v| v.as_i64());
+        if let Some(c) = &client {
+            if let Ok(peer) = crate::utils::resolve_peer_ref(c, fid.or(crate::storage::main_id(state)), &state.peer_cache).await {
+                let _ = c.delete_messages(peer, &[mid]).await;
+            }
+        }
+        let del_path = format!("trash_items?message_id=eq.{}&folder_id={}", mid, fid.map(|v| format!("eq.{}", v)).unwrap_or("is.null".into()));
+        let _ = supabase_req("DELETE", &del_path, None).await;
+        count += 1;
+    }
+    count
+}
+
+/// Long-lived watcher: purges expired trash on a daily cadence.
+pub async fn watch_trash_purge(state: actix_web::web::Data<AppState>) {
+    let days: i64 = std::env::var("TRASH_RETENTION_DAYS")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(30);
+    loop {
+        let n = purge_expired(&state, days).await;
+        if n > 0 {
+            log::info!("Auto-purged {} expired trash items (retention {}d)", n, days);
+        }
+        tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
+    }
+}

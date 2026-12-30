@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthWizard } from "./components/AuthWizard";
 import { Dashboard } from "./components/dashboard/Dashboard";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { SchemaBanner } from "./components/SchemaBanner";
 import "./App.css";
 
 import { Toaster } from "sonner";
@@ -84,6 +85,24 @@ export function AppContent() {
     setBoot({ kind: "master-auth" });
   }, []);
 
+  // When the backend rejects this device's session (revoked from another
+  // device, expired, or member removed), drop straight back to sign-in.
+  useEffect(() => {
+    const onRevoked = () => {
+      setBoot((prev) => {
+        if (prev.kind === "master-drive" || prev.kind === "master-orgs") {
+          return { kind: "signin" };
+        }
+        if (prev.kind === "org-dashboard" && prev.session) {
+          return { kind: "org-login", org: prev.org };
+        }
+        return prev;
+      });
+    };
+    window.addEventListener(api.SESSION_REVOKED_EVENT, onRevoked);
+    return () => window.removeEventListener(api.SESSION_REVOKED_EVENT, onRevoked);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     const bootApp = async () => {
@@ -132,10 +151,17 @@ export function AppContent() {
       // workers) holds HTTP connections open forever, and plain awaits would
       // trap the app on the splash. Time out into the unreachable path.
       const BOOT_TIMEOUT_MS = 25000;
-      const [orgOutcome, masterConnected] = await Promise.all([
+      // A device token (from a previous master unlock on this device) also
+      // counts as signed in; it survives backend restarts and is revocable
+      // from the Devices panel on any other device.
+      const [orgOutcome, masterConnected, deviceSession] = await Promise.all([
         api.withTimeout(resolveOrg, BOOT_TIMEOUT_MS, null),
         api.withTimeout(api.checkConnection().catch(() => false as boolean), BOOT_TIMEOUT_MS, false),
+        api.withTimeout(api.getAuthSession().catch(() => null), BOOT_TIMEOUT_MS, null),
       ]);
+      const masterDeviceAuthed = !!(
+        deviceSession && deviceSession.authenticated && deviceSession.kind === 'master'
+      );
       if (cancelled) return;
       if (orgOutcome && 'notFound' in orgOutcome) {
         setBoot({ kind: "org-not-found", slug: orgOutcome.notFound });
@@ -175,7 +201,7 @@ export function AppContent() {
           }
         }
         if (cancelled) return;
-        if (masterConnected) {
+        if (masterConnected || masterDeviceAuthed) {
           setBoot({ kind: "org-dashboard", org, session: null });
           return;
         }
@@ -184,6 +210,12 @@ export function AppContent() {
       }
 
       // 3. No org context: picker / first-login master password, never drive.
+      if (masterDeviceAuthed) {
+        // This device already holds a live master device token: skip the
+        // password prompt and go straight to the drive.
+        setBoot({ kind: "master-drive" });
+        return;
+      }
       if (masterConnected) {
         const next = await bootAfterTelegram();
         if (!cancelled) setBoot(next);
@@ -243,6 +275,7 @@ export function AppContent() {
   return (
     <main className="h-screen w-screen text-telegram-text overflow-hidden selection:bg-telegram-primary/30 relative">
       <Toaster theme={theme} position="bottom-center" />
+      <SchemaBanner />
       {boot.kind === "master-auth" && (
         <AuthWizard onLogin={async () => setBoot(await bootAfterTelegram())} onBack={() => setShowLanding(true)} />
       )}

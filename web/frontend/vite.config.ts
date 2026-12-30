@@ -49,6 +49,9 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    // Component tests need a DOM with `localStorage`/`window`; without this
+    // vitest defaults to the node environment and several suites fail at import.
+    environment: 'jsdom',
     setupFiles: ['./src/testSetup.ts'],
   },
 });

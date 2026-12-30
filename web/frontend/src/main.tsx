@@ -1,6 +1,16 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import * as Sentry from "@sentry/react";
 import App from "./App";
+
+const sentryDsn = import.meta.env.VITE_SENTRY_DSN;
+if (sentryDsn) {
+  Sentry.init({
+    dsn: sentryDsn,
+    tracesSampleRate: 0.1,
+    replaysSessionSampleRate: 0,
+  });
+}
 
 // Tier 2 #15 (partial): register a service worker for the cached shell.
 // Registers on first load after a short delay to avoid blocking initial render.

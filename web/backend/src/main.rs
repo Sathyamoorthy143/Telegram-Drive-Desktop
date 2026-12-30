@@ -3,13 +3,16 @@ mod auth_org;
 mod admin;
 mod chunked;
 mod debug;
+mod events;
 mod fast_transfer;
 mod files;
 mod folders;
 mod keep_alive;
 mod meta;
 mod metrics;
+mod ratelimit;
 mod schema_check;
+mod sessions;
 
 
 
@@ -46,8 +49,15 @@ use crate::unlock_throttle::AttemptTracker;
 
 pub struct AppState {
     pub client: Arc<Mutex<Option<grammers_client::Client>>>,
+    /// Legacy single-slot login token (kept as the "current" flow fallback).
     pub login_token: Arc<Mutex<Option<LoginToken>>>,
     pub password_token: Arc<Mutex<Option<grammers_client::client::PasswordToken>>>,
+    /// Per-flow login tokens keyed by `flow_id` so two devices starting OTP
+    /// login at the same time do not overwrite each other's state.
+    pub login_flows: Arc<Mutex<HashMap<String, LoginToken>>>,
+    pub password_flows: Arc<Mutex<HashMap<String, grammers_client::client::PasswordToken>>>,
+    /// Most recently started flow, used by clients that omit `flow_id`.
+    pub login_flow_current: Arc<Mutex<Option<String>>>,
     pub api_id: Arc<Mutex<Option<i32>>>,
     pub peer_cache: Arc<RwLock<HashMap<i64, grammers_client::peer::Peer>>>,
     pub settings: Arc<std::sync::Mutex<Settings>>,
@@ -65,6 +75,10 @@ pub struct AppState {
     pub download_slots: Arc<Semaphore>,
     /// Failed entry-unlock attempts per "ip:account" key (see unlock_throttle).
     pub unlock_attempts: Arc<Mutex<AttemptTracker>>,
+    /// In-process fan-out for SSE device sync (`GET /api/events`).
+    pub events: events::EventBus,
+    /// Caps concurrent SSE streams (each holds a connection open).
+    pub sse_slots: Arc<Semaphore>,
 }
 
 /// Max simultaneous Telegram media downloads per backend instance.
@@ -122,6 +136,9 @@ async fn main() -> std::io::Result<()> {
         client: Arc::new(Mutex::new(None)),
         login_token: Arc::new(Mutex::new(None)),
         password_token: Arc::new(Mutex::new(None)),
+        login_flows: Arc::new(Mutex::new(HashMap::new())),
+        password_flows: Arc::new(Mutex::new(HashMap::new())),
+        login_flow_current: Arc::new(Mutex::new(None)),
         api_id: Arc::new(Mutex::new(initial_api_id)),
         peer_cache: Arc::new(RwLock::new(HashMap::new())),
         settings: Arc::new(std::sync::Mutex::new(initial_settings)),
@@ -131,6 +148,8 @@ async fn main() -> std::io::Result<()> {
         master_cache: Arc::new(Mutex::new((None, None))),
         download_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
         unlock_attempts: Arc::new(Mutex::new(AttemptTracker::default())),
+        events: events::channel(),
+        sse_slots: Arc::new(Semaphore::new(events::MAX_SSE_CLIENTS)),
     });
 
     // Background MAIN â†’ BACKUP replication worker + MAIN channel watcher.
@@ -148,6 +167,10 @@ async fn main() -> std::io::Result<()> {
         tokio::spawn(async move {
             replicate::watch_org_channels(org_watch_state).await;
         });
+        let trash_state = state.clone();
+        tokio::spawn(async move {
+            crate::trash::watch_trash_purge(trash_state).await;
+        });
     }
 
     if let Ok(url) = std::env::var("RENDER_EXTERNAL_URL") {
@@ -161,9 +184,19 @@ async fn main() -> std::io::Result<()> {
     let dist = std::env::var("FRONTEND_DIST")
         .unwrap_or_else(|_| "../frontend/dist".into());
 
+    // CORS: when FRONTEND_ORIGINS is set, only those origins (plus the Tauri
+    // desktop/mobile webview origins) may call the API from a browser. An empty
+    // value keeps the historical permissive behaviour for local development.
+    let cors_origins = cors_allowlist();
+    match &cors_origins {
+        Some(list) => log::info!("CORS allowlist active ({} origins, Tauri origins included)", list.len()),
+        None => log::warn!("FRONTEND_ORIGINS not set — CORS allows any origin (set it in production)"),
+    }
+
     HttpServer::new(move || {
+        let origins_for_cors = cors_origins.clone();
         let cors = Cors::default()
-            .allow_any_origin()
+            .allowed_origin_fn(move |origin, _req| origin_allowed(origin, origins_for_cors.as_deref()))
             .allow_any_method()
             .allow_any_header()
             .max_age(3600);
@@ -171,6 +204,9 @@ async fn main() -> std::io::Result<()> {
         App::new()
             .app_data(state.clone())
             .app_data(web::PayloadConfig::new(5 * 1024 * 1024 * 1024))
+            // Registered before CORS/Compress so those wrappers stay outermost
+            // (preflight responses and error responses still get CORS headers).
+            .wrap(actix_web::middleware::from_fn(sessions::device_auth_middleware))
             .wrap(cors)
             // Brotli/gzip JSON responses (~60-80% smaller file lists and
             // activity feeds). Compress skips already-compressed
@@ -194,6 +230,13 @@ async fn main() -> std::io::Result<()> {
                     .route("/auth/check-password", web::post().to(auth::check_password))
                     .route("/auth/user-info", web::get().to(auth::get_user_info))
                     .route("/auth/logout", web::post().to(auth::logout))
+                    // ---- Multi-device sessions ----
+                    .route("/auth/session", web::get().to(sessions::session_info))
+                    .route("/auth/devices", web::get().to(sessions::list_devices))
+                    .route("/auth/devices/{id}", web::delete().to(sessions::revoke_device))
+                    .route("/auth/logout-device", web::post().to(sessions::logout_device))
+                    .route("/auth/logout-all", web::post().to(sessions::logout_all_devices))
+                    .route("/events", web::get().to(events::sse))
                     .route("/account/tier", web::get().to(tier::account_tier))
                     .route("/storage/provision", web::post().to(storage::provision_storage))
                     .route("/storage/status", web::get().to(storage::storage_status))
@@ -206,6 +249,7 @@ async fn main() -> std::io::Result<()> {
                     .route("/files/upload/session", web::get().to(chunked::session_status))
                     .route("/files/upload/complete", web::post().to(chunked::complete_upload_global))
                     .route("/files/{fid}/{mid}/download", web::get().to(files::download_file))
+                    .route("/files/{fid}/{mid}/hash", web::get().to(files::file_hash))
                     .route("/files/delete", web::post().to(trash::soft_delete))
                     .route("/files/delete/hard", web::post().to(files::delete_file))
                     .route("/files/move", web::post().to(files::move_files))
@@ -327,4 +371,83 @@ async fn main() -> std::io::Result<()> {
     .bind(("0.0.0.0", port))?
     .run()
     .await
+}
+
+/// Origins that Tauri webviews use on desktop and mobile. Always allowed so
+/// native shells keep working regardless of `FRONTEND_ORIGINS`.
+const TAURI_ORIGINS: [&str; 3] = [
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+];
+
+/// Parse `FRONTEND_ORIGINS` (comma-separated). Returns `None` when unset/empty
+/// (permissive mode), otherwise the normalized allowlist including Tauri.
+fn cors_allowlist() -> Option<Vec<String>> {
+    parse_cors_origins(&std::env::var("FRONTEND_ORIGINS").unwrap_or_default())
+}
+
+fn parse_cors_origins(raw: &str) -> Option<Vec<String>> {
+    let mut list: Vec<String> = raw
+        .split(',')
+        .map(|s| s.trim().trim_end_matches('/').to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if list.is_empty() {
+        return None;
+    }
+    for tauri in TAURI_ORIGINS {
+        if !list.iter().any(|o| o == tauri) {
+            list.push(tauri.to_string());
+        }
+    }
+    Some(list)
+}
+
+/// `allow == None` means permissive mode (development). Otherwise the request
+/// Origin must exactly match one of the normalized allowlist entries.
+fn origin_allowed(
+    origin: &actix_web::http::header::HeaderValue,
+    allow: Option<&[String]>,
+) -> bool {
+    let Some(list) = allow else { return true };
+    match origin.to_str() {
+        Ok(o) => list
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(o.trim_end_matches('/'))),
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod cors_tests {
+    use super::*;
+
+    #[test]
+    fn empty_env_means_permissive() {
+        assert!(parse_cors_origins("").is_none());
+        assert!(parse_cors_origins("  ,  ").is_none());
+    }
+
+    #[test]
+    fn allowlist_normalizes_and_includes_tauri() {
+        let list = parse_cors_origins("https://Drive.Pages.dev/ , https://app.example.com").unwrap();
+        assert!(list.contains(&"https://drive.pages.dev".to_string()));
+        assert!(list.contains(&"https://app.example.com".to_string()));
+        for t in TAURI_ORIGINS {
+            assert!(list.iter().any(|o| o == t), "missing {t}");
+        }
+    }
+
+    #[test]
+    fn origin_check_rejects_foreign_origin() {
+        let list = parse_cors_origins("https://drive.pages.dev");
+        let good = actix_web::http::header::HeaderValue::from_static("https://drive.pages.dev");
+        let bad = actix_web::http::header::HeaderValue::from_static("https://evil.example");
+        let tauri = actix_web::http::header::HeaderValue::from_static("tauri://localhost");
+        assert!(origin_allowed(&good, list.as_deref()));
+        assert!(!origin_allowed(&bad, list.as_deref()));
+        assert!(origin_allowed(&tauri, list.as_deref()));
+        assert!(origin_allowed(&bad, None));
+    }
 }
