@@ -68,7 +68,7 @@ pub struct ShareLink {
 
 #[derive(Deserialize)]
 pub struct CreateShareRequest {
-    pub message_id: i32,
+    pub message_id: Option<i32>,
     pub folder_id: Option<i64>,
     pub expiry_days: Option<i64>, // default 7
     pub password: Option<String>,
@@ -142,9 +142,10 @@ pub async fn create_share(state: web::Data<AppState>, req: web::Json<CreateShare
         return HttpResponse::Unauthorized().body("Not authenticated");
     }
     // Stateless signed token — always works, even without Supabase tables.
+    let mid_for_token = req.message_id.unwrap_or(0);
     let days = req.expiry_days.unwrap_or(7).clamp(1, 365);
     let exp_dt = Utc::now() + Duration::days(days);
-    let token = mint_token(req.message_id, req.folder_id, exp_dt.timestamp());
+    let token = mint_token(mid_for_token, req.folder_id, exp_dt.timestamp());
     let expires_at = exp_dt.to_rfc3339();
     // Optional link password: SHA-256 scoped to the token (same construction
     // as org member passwords). Requires the Supabase row below — a password
@@ -436,4 +437,65 @@ mod tests {
         parts[2] = "1111111111";
         assert!(verify_token(&parts.join(".")).is_none());
     }
+}
+/// `GET /s/{token}/files` — list contents of a folder share (role-gated listing).
+pub async fn public_share_files(
+    state: web::Data<AppState>,
+    path: web::Path<String>,
+) -> impl Responder {
+    let token = path.into_inner();
+    let folder_id: Option<i64> = match verify_token(&token) {
+        Some((_mid, fid, exp)) => {
+            if exp < Utc::now().timestamp() {
+                return HttpResponse::Gone().body("Link expired");
+            }
+            fid
+        }
+        None => {
+            let resp = match supabase_req(
+                "GET",
+                &format!("shared_links?or=(token.eq.{0},custom_slug.eq.{0})&select=folder_id", token),
+                None,
+            )
+            .await
+            {
+                Ok(r) => r,
+                Err(e) => return HttpResponse::InternalServerError().body(e),
+            };
+            if !resp.status().is_success() {
+                return HttpResponse::NotFound().body("Share not found");
+            }
+            let rows: Vec<serde_json::Value> = resp.json().await.unwrap_or_default();
+            rows.into_iter().next().and_then(|r| r.get("folder_id").and_then(|v| v.as_i64()))
+        }
+    };
+    let fid = match folder_id {
+        Some(f) => f,
+        None => return HttpResponse::BadRequest().body("Not a folder share"),
+    };
+    let client = match crate::auth::get_client(&state).await {
+        Ok(c) => c,
+        Err(e) => return HttpResponse::InternalServerError().body(e),
+    };
+    let peer = match crate::utils::resolve_peer_ref(&client, Some(fid), &state.peer_cache).await {
+        Ok(p) => p,
+        Err(e) => return HttpResponse::InternalServerError().body(e),
+    };
+    let mut files = Vec::new();
+    let mut msgs = client.iter_messages(peer);
+    while let Ok(Some(msg)) = msgs.next().await {
+        if let Some(media) = msg.media() {
+            let (name, size) = match &media {
+                grammers_client::media::Media::Document(d) => {
+                    (d.name().unwrap_or("Unknown").to_string(), d.size().unwrap_or(0) as u64)
+                }
+                _ => ("file".to_string(), 0),
+            };
+            files.push(serde_json::json!({"id": msg.id(), "name": name, "size": size, "folder_id": fid}));
+            if files.len() >= 500 {
+                break;
+            }
+        }
+    }
+    HttpResponse::Ok().json(files)
 }

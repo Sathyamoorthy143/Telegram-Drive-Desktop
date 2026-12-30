@@ -660,6 +660,9 @@ pub async fn put_org_settings_hdl(
     if let Some(v) = &body.notification_mode {
         patch["notification_mode"] = serde_json::json!(v);
     }
+    if let Some(v) = body.trash_retention_days {
+        patch["trash_retention_days"] = serde_json::json!(v);
+    }
     match supabase_org::upsert_org_settings(&org_id, &patch).await {
         Ok(s) => {
             supabase_org::audit_best_effort(

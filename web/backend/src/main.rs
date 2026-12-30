@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 mod auth;
+mod bot;
 mod auth_org;
 mod admin;
 mod chunked;
@@ -34,6 +35,7 @@ mod transcribe;
 mod trash;
 mod upload;
 mod utils;
+mod webdav;
 mod entry_unlock;
 mod unlock_throttle;
 
@@ -115,6 +117,10 @@ async fn version() -> HttpResponse {
 async fn main() -> std::io::Result<()> {
     dotenvy::dotenv().ok();
     metrics::init_logging();
+    // Sentry (optional): init when SENTRY_DSN is set.
+    let _sentry_guard = std::env::var("SENTRY_DSN").ok().filter(|s| !s.trim().is_empty()).map(|dsn| {
+        sentry::init(dsn)
+    });
 
     let port_str = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let port: u16 = if port_str.trim().is_empty() {
@@ -172,6 +178,14 @@ async fn main() -> std::io::Result<()> {
         tokio::spawn(async move {
             crate::trash::watch_trash_purge(trash_state).await;
         });
+        let org_trash_state = state.clone();
+        tokio::spawn(async move {
+            crate::trash::watch_org_trash_purge(org_trash_state).await;
+        });
+        let bot_state = state.clone();
+        tokio::spawn(async move {
+            crate::bot::run(bot_state).await;
+        });
     }
 
     if let Ok(url) = std::env::var("RENDER_EXTERNAL_URL") {
@@ -214,10 +228,19 @@ async fn main() -> std::io::Result<()> {
             // media (image/video/audio) and 206 partial content, so streaming
             // and range requests are unaffected.
             .wrap(Compress::default())
+            .wrap(sentry_actix::Sentry::new())
             .route("/api/health", web::get().to(keep_alive::health_check))
             .route("/health", web::get().to(keep_alive::health_check))
             .route("/api/debug/upload-probe", web::get().to(debug::upload_probe))
             .route("/s/{token}", web::get().to(share::public_share))
+            .route("/s/{token}/files", web::get().to(share::public_share_files))
+            // ---- WebDAV gateway (minimal) ----
+            .route("/webdav/{path:.*}", web::method(actix_web::http::Method::from_bytes(b"OPTIONS").unwrap()).to(webdav::options))
+            .route("/webdav/{path:.*}", web::get().to(webdav::get))
+            .route("/webdav/{path:.*}", web::put().to(webdav::put))
+            .route("/webdav/{path:.*}", web::delete().to(webdav::delete))
+            .route("/webdav/{path:.*}", web::method(actix_web::http::Method::from_bytes(b"PROPFIND").unwrap()).to(webdav::propfind))
+            .route("/webdav/{path:.*}", web::method(actix_web::http::Method::from_bytes(b"MKCOL").unwrap()).to(webdav::mkcol))
             .route("/api/schema/check", web::get().to(schema_check::check_schema))
             .route("/api/metrics", web::get().to(metrics::metrics_handler))
             .service(

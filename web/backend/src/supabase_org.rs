@@ -7,7 +7,7 @@
 
 use crate::models::{OrgAuditLog, OrgMember, OrgSettings, Organization};
 
-fn config() -> Result<(String, String), String> {
+pub fn config() -> Result<(String, String), String> {
     let url = std::env::var("SUPABASE_URL").map_err(|_| "SUPABASE_URL not set".to_string())?;
     let key = std::env::var("SUPABASE_SERVICE_KEY")
         .or_else(|_| std::env::var("SUPABASE_SERVICE_ROLE_KEY"))

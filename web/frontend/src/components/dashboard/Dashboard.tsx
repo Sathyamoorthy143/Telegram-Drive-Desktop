@@ -225,6 +225,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     const [searchResults, setSearchResults] = useState<TelegramFile[]>([]);
     const [isSearching, setIsSearching] = useState(false);
     const [showSettingsModal, setShowSettingsModal] = useState(false);
+    const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
     const [showActivityLog, setShowActivityLog] = useState(false);
     const [showAllVersions, setShowAllVersions] = useState(false);
     const [showCommandPalette, setShowCommandPalette] = useState(false);
@@ -1414,6 +1415,13 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                 {propertyFile && <PropertiesModal file={propertyFile} onClose={() => setPropertyFile(null)} key="props-modal" />}
             </AnimatePresence>
 
+{/* Mobile drawer backdrop */}
+{mobileSidebarOpen && <div className="fixed inset-0 z-40 bg-black/50 md:hidden" onClick={() => setMobileSidebarOpen(false)} />}
+{/* Mobile hamburger */}
+<button onClick={() => setMobileSidebarOpen(true)} className="fixed top-3 left-3 z-30 md:hidden p-2 rounded-lg bg-telegram-surface border border-telegram-border text-telegram-text" aria-label="Open menu">
+    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+</button>
+<div className={`fixed inset-y-0 left-0 z-50 transform transition-transform md:static md:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
 <Sidebar
         folders={folders} activeFolderId={activeFolderId} setActiveFolderId={selectDriveView} stats={folderStats}
         onPrefetchFolder={prefetchFolder}
@@ -1438,6 +1446,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
         activeAdminView={orgAdminView}
         onSelectAdminView={(id) => setOrgAdminView(id)}
     />
+</div>
 
             {/* Floating buttons */}
             <button onClick={() => openActivityLog(true)} className="fixed bottom-6 left-72 z-40 p-3 bg-telegram-surface border border-telegram-border rounded-full shadow-lg hover:bg-telegram-hover text-telegram-secondary transition-all hover:scale-110 group" title="Activity Log">

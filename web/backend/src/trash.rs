@@ -205,3 +205,61 @@ pub async fn watch_trash_purge(state: actix_web::web::Data<AppState>) {
         tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
     }
 }
+
+/// Purge expired org trash (best effort) for one org.
+pub async fn purge_expired_org(state: &actix_web::web::Data<AppState>, org_id: &str, retention_days: i64) -> usize {
+    if !crate::supabase_org::is_configured() {
+        return 0;
+    }
+    let cutoff = chrono::Utc::now() - chrono::Duration::days(retention_days);
+    let cutoff_str = cutoff.to_rfc3339();
+    let (url, key) = match crate::supabase_org::config() {
+        Ok(v) => v,
+        Err(_) => return 0,
+    };
+    let client = crate::supabase_org::http_client();
+    let path = format!("org_trash?org_id=eq.{}&deleted_at=lt.{}", org_id, cutoff_str);
+    let resp = match client
+        .get(format!("{}/rest/v1/{}", url.trim_end_matches('/'), path))
+        .header("apikey", &key)
+        .header("Authorization", format!("Bearer {}", key))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r,
+        _ => return 0,
+    };
+    let items: Vec<serde_json::Value> = resp.json().await.unwrap_or_default();
+    let tg = crate::auth::get_client(state).await.ok();
+    let mut count = 0;
+    for it in &items {
+        let mid = it.get("message_id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let fid = it.get("folder_id").and_then(|v| v.as_i64());
+        if let Some(c) = &tg {
+            if let Ok(peer) = crate::utils::resolve_peer_ref(c, fid, &state.peer_cache).await {
+                let _ = c.delete_messages(peer, &[mid as i32]).await;
+            }
+        }
+        let _ = crate::supabase_org::delete_org_trash_item(org_id, mid, fid);
+        count += 1;
+    }
+    count
+}
+
+/// Long-lived watcher: purges expired org trash daily for all orgs.
+pub async fn watch_org_trash_purge(state: actix_web::web::Data<AppState>) {
+    loop {
+        if crate::supabase_org::is_configured() {
+            if let Ok(orgs) = crate::supabase_org::list_organizations().await {
+                for org in &orgs {
+                    let days: i64 = match crate::supabase_org::get_org_settings(&org.id).await {
+                        Ok(Some(s)) => s.trash_retention_days.unwrap_or(30),
+                        _ => 30,
+                    };
+                    let _ = purge_expired_org(&state, &org.id, days).await;
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(24 * 3600)).await;
+    }
+}

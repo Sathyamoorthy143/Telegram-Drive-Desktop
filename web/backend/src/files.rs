@@ -6,6 +6,9 @@ use crate::models::*;
 use crate::utils::resolve_peer_ref;
 use crate::AppState;
 
+/// List files in a folder (Telegram channel) as metadata. Shared by the
+/// file listing endpoint and public folder shares.
+
 /// Global search page size (doubled organizer limit: was 50).
 pub const GLOBAL_SEARCH_PAGE_SIZE: i32 = 100;
 
