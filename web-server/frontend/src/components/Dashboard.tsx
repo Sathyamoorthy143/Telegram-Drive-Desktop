@@ -20,6 +20,8 @@ import { MediaPlayer } from './dashboard/MediaPlayer';
 import { ExternalDropBlocker } from './dashboard/ExternalDropBlocker';
 import { PdfViewer } from './dashboard/PdfViewer';
 import { SettingsModal } from './dashboard/SettingsModal';
+import { StorageInsights } from './StorageInsights';
+import { DuplicateFinder } from './DuplicateFinder';
 import { TransferLogs } from './dashboard/TransferLogs';
 import { PropertiesModal } from './dashboard/PropertiesModal';
 
@@ -55,6 +57,8 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const [isSearching, setIsSearching] = useState(false);
     const [showSettingsModal, setShowSettingsModal] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
+    const [showInsights, setShowInsights] = useState(false);
+    const [showDuplicates, setShowDuplicates] = useState(false);
     
     const internalDragRef = useRef<number | null>(null);
 
@@ -478,6 +482,8 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
             >
                 <History className="w-5 h-5 group-hover:rotate-12 transition-transform" />
             </button>
+            <button onClick={() => setShowInsights(true)} className="fixed bottom-6 left-[320px] z-40 p-3 bg-telegram-surface border border-telegram-border rounded-full shadow-lg hover:bg-telegram-hover text-telegram-secondary transition-all hover:scale-110" title="Storage Insights"><span className="text-xs font-bold">SI</span></button>
+            <button onClick={() => setShowDuplicates(true)} className="fixed bottom-6 left-[368px] z-40 p-3 bg-telegram-surface border border-telegram-border rounded-full shadow-lg hover:bg-telegram-hover text-telegram-secondary transition-all hover:scale-110" title="Duplicate Finder"><span className="text-xs font-bold">DF</span></button>
 
             <main className="flex-1 flex flex-col" onClick={(e) => { if (e.target === e.currentTarget) setSelectedIds([]); }}>
                 <TopBar
@@ -575,6 +581,12 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 onClearFinished={clearDownloads}
                 onCancelAll={cancelDownloads}
             />
+        {showInsights && (
+            <StorageInsights folderId={activeFolderId} folderName={undefined} onClose={() => setShowInsights(false)} />
+        )}
+        {showDuplicates && (
+            <DuplicateFinder folderId={activeFolderId} onClose={() => setShowDuplicates(false)} onTrashChanged={() => {}} />
+        )}
         </motion.div>
     );
 }

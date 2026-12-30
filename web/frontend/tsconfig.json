@@ -17,7 +17,13 @@
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
-    "esModuleInterop": true
+    "esModuleInterop": true,
+    "baseUrl": ".",
+    "paths": {
+      "@shared/*": ["../../shared/*"]
+    },
+    "types": ["react", "react-dom"],
+    "typeRoots": ["./node_modules/@types", "./node_modules"]
   },
-  "include": ["src"]
+  "include": ["src", "../../shared"]
 }
