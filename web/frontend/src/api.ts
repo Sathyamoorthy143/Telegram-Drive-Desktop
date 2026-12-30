@@ -388,10 +388,10 @@ export const getThumbnailUrl = (folder_id: number | string, message_id: number) 
 
 export const getSettings = () => {
   requireNoOrgContext('Master settings');
-  return api<{ telegram_api_id?: number; theme?: string; auto_login?: boolean; encryption_enabled?: boolean }>('GET', '/api/settings');
+  return api<{ telegram_api_id?: number; theme?: string; auto_login?: boolean; encryption_enabled?: boolean; trash_retention_days?: number }>('GET', '/api/settings');
 };
 
-export const saveSettings = (settings: { telegram_api_id?: number; theme?: string; auto_login?: boolean; encryption_enabled?: boolean }) => {
+export const saveSettings = (settings: { telegram_api_id?: number; theme?: string; auto_login?: boolean; encryption_enabled?: boolean; trash_retention_days?: number }) => {
   requireNoOrgContext('Master settings');
   return api<boolean>('PUT', '/api/settings', settings);
 };
@@ -461,9 +461,9 @@ export const setTags = (message_id: number, tags: string[], folder_id?: number) 
   return api<boolean>('PUT', '/api/meta/tags', { message_id, folder_id, tags });
 };
 
-export const createShare = (message_id: number, folder_id: number, expires_in?: number, password?: string, max_views?: number, custom_slug?: string) => {
+export const createShare = (message_id: number, folder_id: number, expires_in?: number, password?: string, max_views?: number, custom_slug?: string, role?: string) => {
   requireNoOrgContext('Share links');
-  return api<{ url: string; token: string }>('POST', '/api/share', { message_id, folder_id, expiry_days: expires_in, password, max_views, custom_slug });
+  return api<{ url: string; token: string }>('POST', '/api/share', { message_id, folder_id, expiry_days: expires_in, password, max_views, custom_slug, role });
 };
 
 export const getShareUrl = (share_id: string) =>

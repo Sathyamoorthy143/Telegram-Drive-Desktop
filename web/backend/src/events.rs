@@ -130,7 +130,8 @@ mod tests {
 
     #[test]
     fn publish_without_subscribers_is_a_noop() {
-        let (tx, _rx) = broadcast::channel::<ServerEvent>(4);
+        let (tx, rx) = broadcast::channel::<ServerEvent>(4);
+        drop(rx);
         let _ = tx.send(ServerEvent {
             kind: "file.uploaded".into(),
             scope: Some("master".into()),

@@ -247,6 +247,25 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                         {encEnabled && <p className="text-[10px] text-telegram-subtext ml-1">Uploads become .enc (needs lock PIN to decrypt on download). Set lockscreen PIN first.</p>}
                         <div className="flex items-center justify-between group">
                             <div className="flex items-center gap-3">
+                                <div className="p-2 bg-red-500/10 rounded-lg group-hover:bg-red-500/20 transition-colors">
+                                    <Timer className="w-4 h-4 text-red-400" />
+                                </div>
+                                <div className="flex flex-col">
+                                    <span className="text-sm font-medium text-telegram-text">Trash retention (days)</span>
+                                    <span className="text-[10px] text-telegram-subtext">Auto-purge trashed files older than this</span>
+                                </div>
+                            </div>
+                            <input
+                                type="number"
+                                min={1}
+                                max={365}
+                                value={settings.trash_retention_days ?? 30}
+                                onChange={e => setSettings({ ...settings, trash_retention_days: Math.max(1, parseInt(e.target.value) || 30) })}
+                                className="w-20 bg-black/20 border border-telegram-border rounded-xl px-3 py-2 text-sm text-telegram-text focus:outline-none focus:ring-2 focus:ring-telegram-primary/50"
+                            />
+                        </div>
+                        <div className="flex items-center justify-between group">
+                            <div className="flex items-center gap-3">
                                 <div className="p-2 bg-blue-500/10 rounded-lg group-hover:bg-blue-500/20 transition-colors">
                                     <Power className="w-4 h-4 text-blue-500" />
                                 </div>

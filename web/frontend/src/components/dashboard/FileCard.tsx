@@ -51,6 +51,29 @@ export function FileCard({ file, onDelete, onDownload, onPreview, isSelected, on
         py.set(0.5);
     };
     const [isDragOver, setIsDragOver] = useState(false);
+    const longPressTimer = useRef<any>(null);
+    const touchStart = useRef<{ x: number; y: number } | null>(null);
+    const handleLongPressStart = (e: React.TouchEvent) => {
+        const t = e.touches[0];
+        if (!t) return;
+        touchStart.current = { x: t.clientX, y: t.clientY };
+        longPressTimer.current = setTimeout(() => {
+            if (onContextMenu) {
+                onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: t.clientX, clientY: t.clientY } as any);
+            }
+        }, 500);
+    };
+    const handleLongPressMove = (e: React.TouchEvent) => {
+        const t = e.touches[0];
+        if (!t || !touchStart.current) return;
+        if (Math.abs(t.clientX - touchStart.current.x) > 10 || Math.abs(t.clientY - touchStart.current.y) > 10) {
+            if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; }
+        }
+    };
+    const handleLongPressEnd = () => {
+        if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; }
+        touchStart.current = null;
+    };
     const [thumbnail, setThumbnail] = useState<string | null>(null);
     const [thumbnailLoading, setThumbnailLoading] = useState(false);
     // Viewport gating: only cards near the viewport may fetch thumbnails,
@@ -114,6 +137,10 @@ export function FileCard({ file, onDelete, onDownload, onPreview, isSelected, on
             className="relative"
             onContextMenu={onContextMenu}
             onClick={onClick}
+            onTouchStart={handleLongPressStart}
+            onTouchMove={handleLongPressMove}
+            onTouchEnd={handleLongPressEnd}
+            onTouchCancel={handleLongPressEnd}
             onDoubleClick={(e) => {
                 e.stopPropagation();
                 if (onDoubleClick) onDoubleClick();

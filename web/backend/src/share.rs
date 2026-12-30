@@ -76,6 +76,8 @@ pub struct CreateShareRequest {
     pub max_views: Option<i32>,
     /// Optional custom slug (unique). Falls back to the token in /s/{slug}.
     pub custom_slug: Option<String>,
+    /// Role grant for folder shares: view / download / edit. Defaults to download.
+    pub role: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +165,7 @@ pub async fn create_share(state: web::Data<AppState>, req: web::Json<CreateShare
         "password_hash": password_hash,
         "custom_slug": custom_slug,
         "max_views": max_views,
+        "role": req.role.clone().unwrap_or_else(|| "download".to_string()),
     });
     match supabase_req("POST", "shared_links", Some(row)).await {
         Ok(resp) if resp.status().is_success() => {}

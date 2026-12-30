@@ -1,4 +1,5 @@
-﻿mod auth;
+#![allow(dead_code)]
+mod auth;
 mod auth_org;
 mod admin;
 mod chunked;

@@ -45,6 +45,7 @@ pub struct Settings {
     pub lock_pin_hash: Option<String>,
     pub lock_interval_ms: Option<i64>,
     pub notification_mode: Option<String>,
+    pub trash_retention_days: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

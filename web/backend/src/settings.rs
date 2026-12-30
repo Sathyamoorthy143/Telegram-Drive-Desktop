@@ -223,6 +223,7 @@ mod tests {
             lock_interval_ms: None,
             notification_mode: None,
             encryption_enabled: None,
+            trash_retention_days: None,
         };
         std::fs::write(&path, serde_json::to_string(&file_settings).unwrap()).unwrap();
         std::env::set_var("SETTINGS_PATH", path.to_str().unwrap());
@@ -253,6 +254,7 @@ mod tests {
             lock_interval_ms: None,
             notification_mode: None,
             encryption_enabled: None,
+            trash_retention_days: None,
         };
         save_settings(&roundtrip);
         let reloaded = load_settings();

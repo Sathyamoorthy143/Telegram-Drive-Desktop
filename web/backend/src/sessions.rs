@@ -632,7 +632,6 @@ pub fn is_public_api_path(path: &str) -> bool {
             | "/api/orgs/resolve"
             | "/api/current-org"
             | "/api/debug/upload-probe"
-            | "/api/share"
     ) {
         return true;
     }

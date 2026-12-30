@@ -191,11 +191,13 @@ pub async fn purge_expired(state: &actix_web::web::Data<AppState>, retention_day
 
 /// Long-lived watcher: purges expired trash on a daily cadence.
 pub async fn watch_trash_purge(state: actix_web::web::Data<AppState>) {
-    let days: i64 = std::env::var("TRASH_RETENTION_DAYS")
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(30);
     loop {
+        let days: i64 = {
+            let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+            s.trash_retention_days
+        }
+        .or_else(|| std::env::var("TRASH_RETENTION_DAYS").ok().and_then(|v| v.trim().parse().ok()))
+        .unwrap_or(30);
         let n = purge_expired(&state, days).await;
         if n > 0 {
             log::info!("Auto-purged {} expired trash items (retention {}d)", n, days);

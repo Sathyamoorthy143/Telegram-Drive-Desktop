@@ -95,6 +95,7 @@ export interface AppSettings {
     theme?: string;
     auto_login?: boolean;
     encryption_enabled?: boolean;
+    trash_retention_days?: number;
 }
 
 // ---- Multi-org platform ----

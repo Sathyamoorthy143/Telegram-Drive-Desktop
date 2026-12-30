@@ -353,6 +353,28 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     // Load user info
     useEffect(() => { api.getUserInfo().then(setUserInfo).catch(() => {}); }, []);
 
+    // 24h pre-purge toast: warn about trashed files about to be auto-purged.
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            try {
+                const settings = await api.getSettings().catch(() => ({} as any));
+                const retention = Number(settings?.trash_retention_days) || 30;
+                const trash = await api.getTrash().catch(() => []);
+                if (cancelled || !Array.isArray(trash)) return;
+                const cutoff = Date.now() - (retention - 1) * 24 * 60 * 60 * 1000;
+                const expiring = trash.filter((t: any) => {
+                    const d = t?.deleted_at ? new Date(t.deleted_at).getTime() : 0;
+                    return d > 0 && d <= cutoff;
+                });
+                if (expiring.length > 0) {
+                    toast.warning(`${expiring.length} trashed file(s) will be auto-purged within 24h`, { duration: 6000 });
+                }
+            } catch {}
+        })();
+        return () => { cancelled = true; };
+    }, []);
+
     // Sync folders
     const syncFolders = useCallback(async () => {
         setIsSyncing(true);
@@ -794,6 +816,14 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                 confirmLabel: 'Create',
             });
             if (customSlug === null) return;
+            const roleRaw = await askPrompt({
+                title: 'Share role (optional)',
+                message: 'Role grant for this link: view / download / edit. Empty = download.',
+                placeholder: 'download',
+                confirmLabel: 'Create',
+            });
+            if (roleRaw === null) return;
+            const role = roleRaw?.trim() || 'download';
             const res: any = await api.createShare(
                 file.id,
                 file.folder_id ?? activeFolderId ?? undefined,
@@ -801,6 +831,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                 password?.trim() || undefined,
                 maxViews,
                 customSlug?.trim() || undefined,
+                role,
             );
             const url = res.url || `${window.location.origin}/s/${res.token}`;
             setShareUrl(url);
