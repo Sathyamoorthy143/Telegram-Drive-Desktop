@@ -201,35 +201,89 @@ pub async fn cmd_upload_file(
         return Ok("Mock upload successful".to_string());
     }
     let client = client_opt.unwrap();
+    // Telegram limits: 4000 parts (2 GiB) for normal accounts, 8000 parts (4 GiB) for Premium.
+    let is_premium = client.invoke(&tl::functions::users::GetUsers { id: vec![tl::enums::InputUser::UserSelf] }).await.ok().and_then(|users| users.into_iter().next()).map(|u| match u { tl::enums::User::User(u) => u.premium, _ => false }).unwrap_or(false);
+    let max_chunk: u64 = if is_premium { 4_000_000_000 } else { 2_000_000_000 };
+
     
-    // Create a progress stream
-    let file = tokio::fs::File::open(&path).await.map_err(|e| e.to_string())?;
-    let mut uploaded: u64 = 0;
-    let start_time = Instant::now();
-    let mut last_emit = Instant::now();
-    let mut last_percent = 0;
+    if size <= max_chunk {
+        // Single upload (normal path)
+        let file = tokio::fs::File::open(&path).await.map_err(|e| e.to_string())?;
+        let mut uploaded: u64 = 0;
+        let start_time = Instant::now();
+        let mut last_emit = Instant::now();
+        let mut last_percent = 0;
 
-    let app_handle_clone = app_handle.clone();
-    let tid_clone = tid.clone();
+        let app_handle_clone = app_handle.clone();
+        let tid_clone = tid.clone();
 
-    // Read files in large 512 KB blocks to optimize disk I/O and async framing
-    let stream = FramedRead::with_capacity(file, BytesCodec::new(), 512 * 1024).map(move |item| {
-        if let Ok(bytes) = &item {
-            uploaded += bytes.len() as u64;
-            
-            // Emit progress every 500ms or on significant percentage change
-            let percent = ((uploaded as f64 / size as f64) * 100.0) as u8;
+        let stream = FramedRead::with_capacity(file, BytesCodec::new(), 512 * 1024).map(move |item| {
+            if let Ok(bytes) = &item {
+                uploaded += bytes.len() as u64;
+                let percent = ((uploaded as f64 / size as f64) * 100.0) as u8;
+                if last_emit.elapsed().as_millis() > 500 || percent != last_percent {
+                    last_percent = percent;
+                    last_emit = Instant::now();
+                    let elapsed = start_time.elapsed().as_secs_f64();
+                    let speed = if elapsed > 0.0 { uploaded as f64 / elapsed } else { 0.0 };
+                    let eta = if speed > 0.0 { ((size - uploaded) as f64 / speed) as u64 } else { 0 };
+                    if !tid_clone.is_empty() {
+                        let _ = app_handle_clone.emit("upload-progress", ProgressPayload {
+                            id: tid_clone.clone(),
+                            percent,
+                            speed,
+                            eta,
+                        });
+                    }
+                }
+            }
+            item.map(|b| b.freeze())
+        });
+
+        let mut reader = StreamReader::new(stream);
+        let uploaded_file = client.upload_stream(&mut reader, size as usize, filename.clone()).await
+            .map_err(|e| {
+                let msg = e.to_string();
+                if msg.contains("FILE_PARTS_INVALID") {
+                    format!("File is too large for Telegram ({:.2} GB). This account can upload at most {:.0} GB per file. Use Telegram Premium (4 GB) or split/compress the file.", size as f64 / 1_073_741_824.0, max_chunk as f64 / 1_073_741_824.0)
+                } else {
+                    format!("Upload failed: {}", msg)
+                }
+            })?;
+
+        let message = InputMessage::new().text("").file(uploaded_file);
+        let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
+        client.send_message(&peer, message).await.map_err(map_error)?;
+    } else {
+        // Split into multiple parts, each under the account limit.
+        let part_count = (size + max_chunk - 1) / max_chunk;
+        let mut uploaded_total: u64 = 0;
+        let start_time = Instant::now();
+        let mut last_emit = Instant::now();
+        let mut last_percent = 0u8;
+        let mut file = tokio::fs::File::open(&path).await.map_err(|e| e.to_string())?;
+        use tokio::io::AsyncReadExt;
+        for i in 0..part_count {
+            let this_size = max_chunk.min(size - uploaded_total);
+            let part_name = format!("{}.part{:03}", filename, i + 1);
+            let mut take = file.take(this_size);
+            let uploaded_file = client.upload_stream(&mut take, this_size as usize, part_name).await
+                .map_err(|e| format!("Upload failed (part {}): {}", i + 1, e))?;
+            let message = InputMessage::new().text("").file(uploaded_file);
+            let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
+            client.send_message(&peer, message).await.map_err(map_error)?;
+            file = take.into_inner();
+            uploaded_total += this_size;
+            let percent = ((uploaded_total as f64 / size as f64) * 100.0) as u8;
             if last_emit.elapsed().as_millis() > 500 || percent != last_percent {
                 last_percent = percent;
                 last_emit = Instant::now();
-                
                 let elapsed = start_time.elapsed().as_secs_f64();
-                let speed = if elapsed > 0.0 { uploaded as f64 / elapsed } else { 0.0 };
-                let eta = if speed > 0.0 { ((size - uploaded) as f64 / speed) as u64 } else { 0 };
-
-                if !tid_clone.is_empty() {
-                    let _ = app_handle_clone.emit("upload-progress", ProgressPayload { 
-                        id: tid_clone.clone(), 
+                let speed = if elapsed > 0.0 { uploaded_total as f64 / elapsed } else { 0.0 };
+                let eta = if speed > 0.0 { ((size - uploaded_total) as f64 / speed) as u64 } else { 0 };
+                if !tid.is_empty() {
+                    let _ = app_handle.emit("upload-progress", ProgressPayload {
+                        id: tid.clone(),
                         percent,
                         speed,
                         eta,
@@ -237,40 +291,24 @@ pub async fn cmd_upload_file(
                 }
             }
         }
-        item.map(|b| b.freeze())
-    });
+    }
 
-    let mut reader = StreamReader::new(stream);
-    let uploaded_file = client.upload_stream(&mut reader, size as usize, filename).await
-        .map_err(|e| {
-            let msg = e.to_string();
-            if msg.contains("FILE_PARTS_INVALID") {
-                format!(
-                    "File is too large for Telegram ({:.2} GB). Telegram allows at most 2 GB per file without Telegram Premium (4 GB with Premium). Split or compress the file.",
-                    size as f64 / 1_073_741_824.0
-                )
-            } else {
-                format!("Upload failed: {}", msg)
-            }
-        })?;
-        
-    let message = InputMessage::new().text("").file(uploaded_file);
-    let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
-    client.send_message(&peer, message).await.map_err(map_error)?;
-    
     bw_state.add_up(size);
 
-    // Emit final completion
     if !tid.is_empty() {
-        let _ = app_handle.emit("upload-progress", ProgressPayload { 
-            id: tid, 
+        let _ = app_handle.emit("upload-progress", ProgressPayload {
+            id: tid,
             percent: 100,
             speed: 0.0,
             eta: 0,
         });
     }
 
-    Ok("File uploaded successfully".to_string())
+    if size > max_chunk {
+        Ok(format!("File uploaded successfully in {} parts", (size + max_chunk - 1) / max_chunk))
+    } else {
+        Ok("File uploaded successfully".to_string())
+    }
 }
 
 #[tauri::command]
@@ -363,63 +401,130 @@ pub async fn cmd_download_file(
         .next()
         .ok_or_else(|| "Message not found".to_string())?;
 
-    let media = msg.media()
-        .ok_or_else(|| "No media in message".to_string())?;
-
+    let media = msg.media().ok_or_else(|| "No media in message".to_string())?;
     let total_size = match &media {
         Media::Document(d) => d.size() as u64,
         Media::Photo(_) => 1024 * 1024,
         _ => 0,
     };
-    
-    bw_state.can_transfer(total_size)?;
 
-    // Emit start
+    let first_name = match &media {
+        Media::Document(d) => d.name().to_string(),
+        _ => String::new(),
+    };
+    let (base_name, is_part) = if let Some(idx) = first_name.rfind(".part") {
+        let suffix = &first_name[idx + 5..];
+        if !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) {
+            (first_name[..idx].to_string(), true)
+        } else {
+            (first_name.clone(), false)
+        }
+    } else {
+        (first_name.clone(), false)
+    };
+
+    // If this is a part file, collect all sibling parts and reassemble them.
+    let mut part_list: Vec<(i32, i32, u64)> = Vec::new();
+    if is_part {
+        let mut iter = client.iter_messages(&peer);
+        while let Some(m) = iter.next().await.map_err(|e| e.to_string())? {
+            if let Some(md) = m.media() {
+                if let Media::Document(d) = &md {
+                    let nm = d.name();
+                    if let Some(idx) = nm.rfind(".part") {
+                        let suffix = &nm[idx + 5..];
+                        if !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) && &nm[..idx] == base_name {
+                            let pn: i32 = suffix.parse().unwrap_or(0);
+                            part_list.push((pn, m.id(), d.size() as u64));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    part_list.sort_by_key(|p| p.0);
+
+    let (download_total, save_path) = if is_part && !part_list.is_empty() {
+        let total: u64 = part_list.iter().map(|p| p.2).sum();
+        let sp = std::path::Path::new(&save_path);
+        let dir = sp.parent().unwrap_or(std::path::Path::new("."));
+        let new_path = dir.join(&base_name).to_string_lossy().to_string();
+        (total, new_path)
+    } else {
+        (total_size, save_path)
+    };
+
+    bw_state.can_transfer(download_total)?;
+
     if !tid.is_empty() {
-        let _ = app_handle.emit("download-progress", ProgressPayload { 
-            id: tid.clone(), 
+        let _ = app_handle.emit("download-progress", ProgressPayload {
+            id: tid.clone(),
             percent: 0,
             speed: 0.0,
             eta: 0,
         });
     }
 
-    // Stream download with maximized 512 KB chunk size to reduce round-trips by 128x
-    let mut download_iter = client.iter_download(&media).chunk_size(512 * 1024);
     let mut file = std::fs::File::create(&save_path).map_err(|e| e.to_string())?;
     let mut downloaded: u64 = 0;
     let mut last_percent: u8 = 0;
     let start_time = Instant::now();
     let mut last_emit = Instant::now();
 
-    while let Some(chunk) = download_iter.next().await.transpose() {
-        let bytes = chunk.map_err(|e| format!("Download chunk error: {}", e))?;
-        std::io::Write::write_all(&mut file, &bytes).map_err(|e| e.to_string())?;
-        downloaded += bytes.len() as u64;
-        
-        if !tid.is_empty() && total_size > 0 {
-            let percent = ((downloaded as f64 / total_size as f64) * 100.0).min(100.0) as u8;
-            
-            // Emit progress every 500ms or on significant percentage change
-            if last_emit.elapsed().as_millis() > 500 || percent != last_percent {
-                last_percent = percent;
-                last_emit = Instant::now();
-
-                let elapsed = start_time.elapsed().as_secs_f64();
-                let speed = if elapsed > 0.0 { downloaded as f64 / elapsed } else { 0.0 };
-                let eta = if speed > 0.0 { ((total_size - downloaded) as f64 / speed) as u64 } else { 0 };
-
-                let _ = app_handle.emit("download-progress", ProgressPayload { 
-                    id: tid.clone(), 
-                    percent,
-                    speed,
-                    eta,
-                });
+    if is_part && !part_list.is_empty() {
+        for (_pn, mid, _psize) in &part_list {
+            let msgs = client.get_messages_by_id(&peer, &[*mid]).await.map_err(|e| e.to_string())?;
+            let m = msgs.into_iter().flatten().next().ok_or_else(|| "Part message not found".to_string())?;
+            let part_media = m.media().ok_or_else(|| "No media in part".to_string())?;
+            let mut download_iter = client.iter_download(&part_media).chunk_size(512 * 1024);
+            while let Some(chunk) = download_iter.next().await.transpose() {
+                let bytes = chunk.map_err(|e| format!("Download chunk error: {}", e))?;
+                std::io::Write::write_all(&mut file, &bytes).map_err(|e| e.to_string())?;
+                downloaded += bytes.len() as u64;
+                if !tid.is_empty() && download_total > 0 {
+                    let percent = ((downloaded as f64 / download_total as f64) * 100.0).min(100.0) as u8;
+                    if last_emit.elapsed().as_millis() > 500 || percent != last_percent {
+                        last_percent = percent;
+                        last_emit = Instant::now();
+                        let elapsed = start_time.elapsed().as_secs_f64();
+                        let speed = if elapsed > 0.0 { downloaded as f64 / elapsed } else { 0.0 };
+                        let eta = if speed > 0.0 { ((download_total - downloaded) as f64 / speed) as u64 } else { 0 };
+                        let _ = app_handle.emit("download-progress", ProgressPayload {
+                            id: tid.clone(),
+                            percent,
+                            speed,
+                            eta,
+                        });
+                    }
+                }
+            }
+        }
+    } else {
+        let mut download_iter = client.iter_download(&media).chunk_size(512 * 1024);
+        while let Some(chunk) = download_iter.next().await.transpose() {
+            let bytes = chunk.map_err(|e| format!("Download chunk error: {}", e))?;
+            std::io::Write::write_all(&mut file, &bytes).map_err(|e| e.to_string())?;
+            downloaded += bytes.len() as u64;
+            if !tid.is_empty() && download_total > 0 {
+                let percent = ((downloaded as f64 / download_total as f64) * 100.0).min(100.0) as u8;
+                if last_emit.elapsed().as_millis() > 500 || percent != last_percent {
+                    last_percent = percent;
+                    last_emit = Instant::now();
+                    let elapsed = start_time.elapsed().as_secs_f64();
+                    let speed = if elapsed > 0.0 { downloaded as f64 / elapsed } else { 0.0 };
+                    let eta = if speed > 0.0 { ((download_total - downloaded) as f64 / speed) as u64 } else { 0 };
+                    let _ = app_handle.emit("download-progress", ProgressPayload {
+                        id: tid.clone(),
+                        percent,
+                        speed,
+                        eta,
+                    });
+                }
             }
         }
     }
 
-    bw_state.add_down(total_size);
+    bw_state.add_down(download_total);
 
     // Emit completion
     if !tid.is_empty() {
