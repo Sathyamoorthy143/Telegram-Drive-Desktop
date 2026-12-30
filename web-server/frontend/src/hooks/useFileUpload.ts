@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
+import { pushNotification } from '@shared/ui/notifications';
 import { QueueItem as UploadItem } from '../types';
 import { IStore as Store } from '../services/apiBridge';
 
@@ -74,6 +75,8 @@ export function useFileUpload(store: Store | null, currentFolderId: number | nul
             } else {
                 setUploadQueue(q => q.map(i => i.id === item.id ? { ...i, status: 'success', progress: 100 } : i));
                 logTransfer(item.path, 'upload', item.size, 'success');
+                toast.success(`Uploaded: ${item.path}`);
+                pushNotification({ type: 'success', title: 'Upload complete', body: item.path });
             }
         } catch (e) {
             if (!cancelledRef.current.has(item.id)) {

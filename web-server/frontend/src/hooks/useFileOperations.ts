@@ -1,6 +1,7 @@
 import { callApi } from '../services/apiBridge';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { pushNotification } from '@shared/ui/notifications';
 import { useConfirm } from '../context/ConfirmContext';
 import { TelegramFile, FileClipboard } from '../types';
 
@@ -34,6 +35,7 @@ export function useFileOperations(
             }
             queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
             toast.success(`${isFolder ? 'Folder' : 'File'} deleted`);
+            pushNotification({ type: 'success', title: `${isFolder ? 'Folder' : 'File'} deleted` });
         } catch (e) {
             toast.error(`Delete failed: ${e}`);
         }
@@ -61,7 +63,7 @@ export function useFileOperations(
         setSelectedIds([]);
         queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
         queryClient.invalidateQueries({ queryKey: ['folders'] });
-        if (success > 0) toast.success(`Deleted ${success} items.`);
+        if (success > 0) { toast.success(`Deleted ${success} items.`); pushNotification({ type: 'success', title: 'Items deleted', body: `${success} items` }); }
         if (fail > 0) toast.error(`Failed to delete ${fail} items.`);
     }
 
@@ -71,6 +73,7 @@ export function useFileOperations(
             // Simulate Web Download logic
             await new Promise(r => setTimeout(r, 1000));
             toast.success(`Download complete: ${name}`);
+            pushNotification({ type: 'success', title: 'Download complete', body: name });
         } catch (e) {
             toast.error(`Download failed: ${e}`);
         }
@@ -87,6 +90,7 @@ export function useFileOperations(
                 await new Promise(r => setTimeout(r, 500));
             }
             toast.success(`Downloaded ${targetFiles.length} files.`);
+            pushNotification({ type: 'success', title: 'Downloads complete', body: `${targetFiles.length} files` });
             setSelectedIds([]);
         } catch (e) {
             toast.error(`Bulk download failed: ${e}`);
@@ -102,6 +106,7 @@ export function useFileOperations(
                 targetFolderId: targetFolderId
             });
             toast.success(`Moved ${selectedIds.length} files.`);
+            pushNotification({ type: 'success', title: 'Files moved', body: `${selectedIds.length} files` });
             queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
             setSelectedIds([]);
             if (onSuccess) onSuccess();
@@ -122,6 +127,7 @@ export function useFileOperations(
                 await new Promise(r => setTimeout(r, 200));
             }
             toast.success(`Folder Download Complete: ${displayedFiles.length} files.`);
+            pushNotification({ type: 'success', title: 'Folder download complete', body: `${displayedFiles.length} files` });
         } catch (e) {
             toast.error("Error: " + e);
         }
@@ -138,6 +144,7 @@ export function useFileOperations(
         try {
             await callApi('cmd_rename_folder', { folderId: id, newName });
             toast.success("Folder renamed.");
+            pushNotification({ type: 'success', title: 'Folder renamed' });
             queryClient.invalidateQueries({ queryKey: ['folders'] });
         } catch (e) {
             toast.error(`Rename failed: ${e}`);
@@ -184,6 +191,7 @@ export function useFileOperations(
             });
             const total = (clipboard.messageIds?.length || 0) + (clipboard.folderIds?.length || 0);
             toast.success(`${clipboard.type === 'cut' ? 'Moved' : 'Copied'} ${total} items.`);
+            pushNotification({ type: 'success', title: `${clipboard.type === 'cut' ? 'Moved' : 'Copied'} items`, body: `${total} items` });
             queryClient.invalidateQueries({ queryKey: ['files', targetFolderId] });
             queryClient.invalidateQueries({ queryKey: ['folders'] });
             if (clipboard.type === 'cut') setClipboard(null);

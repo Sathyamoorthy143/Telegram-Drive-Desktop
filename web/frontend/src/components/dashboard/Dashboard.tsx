@@ -41,6 +41,9 @@ import { PropertiesModal } from './PropertiesModal';
 import { AllVersionsModal } from './AllVersionsModal';
 import { StorageInsights } from './StorageInsights';
 import { DuplicateFinder } from './DuplicateFinder';
+import { AutoSync } from './AutoSync';
+import { NotificationCenter } from './NotificationCenter';
+import { pushNotification } from '@shared/ui/notifications';
 import { ShareResultModal } from './ShareResultModal';
 import { LockScreen } from '../LockScreen';
 import { OrgMembersPanel } from '../org/OrgMembersPanel';
@@ -153,6 +156,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     const [showAlerts, setShowAlerts] = useState(false);
     const [showInsights, setShowInsights] = useState(false);
     const [showDuplicates, setShowDuplicates] = useState(false);
+    const [showAutoSync, setShowAutoSync] = useState(false);
     const [shareUrl, setShareUrl] = useState<string | null>(null);
     const alertsExpiredToastShown = useRef(false);
     useEffect(() => {
@@ -299,6 +303,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
         notifySuccess: (name) => {
           if (isLocked) queueToast(`${name} uploaded`, 'success');
           else toast.success(`${name} uploaded`);
+          pushNotification({ type: 'success', title: 'Upload complete', body: name });
         },
         notifyError: (name, message) => {
           if (isLocked) queueToast(`Failed: ${name} - ${message}`, 'error');
@@ -542,6 +547,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
             }
             queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
             toast.success('Moved to Trash');
+            pushNotification({ type: 'success', title: 'Moved to Trash' });
         } catch (e: any) { toast.error(orgErr(e, 'Delete failed')); }
     }, [activeFolderId, displayedFiles, queryClient]);
 
@@ -563,7 +569,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
         // honest count as an error instead of a false full-success toast.
         // Full success keeps the exact master toast below, byte-identical.
         if (ok < targets.length) toast.error(`Deleted ${ok} of ${targets.length} items`);
-        else toast.success(`Deleted ${selectedIds.length} items`);
+        else { toast.success(`Deleted ${selectedIds.length} items`); pushNotification({ type: 'success', title: 'Items deleted', body: `${selectedIds.length} items` }); }
     }, [selectedIds, activeFolderId, displayedFiles, queryClient]);
 
     const downloadControllers = useRef<Map<number, AbortController>>(new Map());
@@ -591,6 +597,8 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
             // save in some browsers.
             window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
             setDownloadQueue(q => q.map(x => x.id === id ? { ...x, status: 'success' as const, progress: 100 } : x));
+            toast.success(`Downloaded: ${file.name}`);
+            pushNotification({ type: 'success', title: 'Download complete', body: file.name });
             api.touchRecent(file.id, file.folder_id ?? activeFolderId ?? undefined, file.name, file.size).catch(()=>{});
             api.logActivity('download', `folder:${file.folder_id ?? activeFolderId ?? 'root'}`, file.name).catch(()=>{});
         } catch (e: any) {
@@ -674,6 +682,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
             setShowMoveModal(false);
             queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
             toast.success('Moved');
+            pushNotification({ type: 'success', title: 'Files moved' });
         } catch (e: any) { toast.error(orgErr(e, 'Move failed')); }
     }, [selectedIds, activeFolderId, queryClient]);
 
@@ -1519,6 +1528,10 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                     />
                 )}
                 {shareUrl && <ShareResultModal url={shareUrl} onClose={() => setShareUrl(null)} />}
+                <div className="fixed top-4 right-4 z-40 flex items-center gap-2">
+                    <NotificationCenter />
+                    <button onClick={() => setShowAutoSync(true)} className="px-2 py-1 text-xs font-bold rounded-full bg-telegram-surface border border-telegram-border shadow" title="Auto Sync">AS</button>
+                </div>
                 {showDuplicates && (
                     <DuplicateFinder
                         folderId={activeFolderId}
@@ -1528,6 +1541,9 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                             refetchTrash();
                         }}
                     />
+                )}
+                {showAutoSync && (
+                    <AutoSync open={true} onClose={() => setShowAutoSync(false)} folders={folders} currentFolderId={activeFolderId} />
                 )}
                 {isOffline && !isSpecial && (
                     <div className="px-4 pt-2">

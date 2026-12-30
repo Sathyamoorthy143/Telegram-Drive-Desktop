@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { save, open } from '@tauri-apps/plugin-dialog';
 import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
+import { pushNotification } from '@shared/ui/notifications';
 import { DownloadItem, TelegramFile } from '../types';
 import { IStore as Store } from '../services/apiBridge';
 
@@ -106,6 +107,7 @@ export function useFileDownload(store: Store | null) {
                 setDownloadQueue(q => q.map(i => i.id === item.id ? { ...i, status: 'success', progress: 100 } : i));
                 logTransfer(item.filename, 'download', item.size, 'success');
                 toast.success(`Downloaded: ${item.filename}`);
+                pushNotification({ type: 'success', title: 'Download complete', body: item.filename });
             }
         } catch (e) {
             if (!cancelledRef.current.has(item.id)) {

@@ -8,6 +8,7 @@ import { QueueItem } from '../types';
 import { useFileDrop } from './useFileDrop';
 import { IStore as Store } from '../services/apiBridge';
 import { stat } from '@tauri-apps/plugin-fs';
+import { pushNotification } from '@shared/ui/notifications';
 
 interface ProgressPayload {
     id: string;
@@ -99,6 +100,7 @@ export function useFileUpload(activeFolderId: number | null, store: Store | null
             } else {
                 setUploadQueue(q => q.map(i => i.id === item.id ? { ...i, status: 'success', progress: 100 } : i));
                 logTransfer(item.path.split(/[/\\]/).pop() || 'Unknown', 'upload', item.size, 'success');
+                pushNotification({ type: 'success', title: 'Upload complete', body: item.path.split(/[/\\]/).pop() || 'Unknown' });
                 queryClient.invalidateQueries({ queryKey: ['files', item.folderId] });
             }
         } catch (e) {

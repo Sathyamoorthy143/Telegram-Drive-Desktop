@@ -25,6 +25,8 @@ import { TransferLogs } from './dashboard/TransferLogs';
 import { PropertiesModal } from './dashboard/PropertiesModal';
 import { StorageInsights } from './StorageInsights';
 import { DuplicateFinder } from './DuplicateFinder';
+import { AutoSync } from './AutoSync';
+import { NotificationCenter } from './NotificationCenter';
 
 // Hooks
 import { useTelegramConnection } from '../hooks/useTelegramConnection';
@@ -60,6 +62,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const [showHistory, setShowHistory] = useState(false);
     const [showInsights, setShowInsights] = useState(false);
     const [showDuplicates, setShowDuplicates] = useState(false);
+    const [showAutoSync, setShowAutoSync] = useState(false);
     const [internalDragFileId, _setInternalDragFileId] = useState<number | null>(null);
     const internalDragRef = useRef<number | null>(null);
 
@@ -478,6 +481,18 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 bandwidth={bandwidth || null}
             />
             
+            {/* Top-right notification center + auto sync */}
+            <div className="fixed top-4 right-4 z-40 flex items-center gap-2">
+                <NotificationCenter />
+                <button
+                    onClick={() => setShowAutoSync(true)}
+                    className="p-2 bg-telegram-surface border border-telegram-border rounded-full shadow-lg hover:bg-telegram-hover text-telegram-secondary transition-all hover:scale-110 group"
+                    title="Auto Sync"
+                >
+                    <span className="text-xs font-bold">AS</span>
+                </button>
+            </div>
+
             {/* Floating History Toggle Button */}
             <button 
                 onClick={() => setShowHistory(true)}
@@ -602,6 +617,9 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         )}
         {showDuplicates && (
             <DuplicateFinder folderId={activeFolderId} onClose={() => setShowDuplicates(false)} onTrashChanged={() => {}} />
+        )}
+        {showAutoSync && (
+            <AutoSync open={true} onClose={() => setShowAutoSync(false)} folders={folders} currentFolderId={activeFolderId} />
         )}
         </motion.div>
     );
