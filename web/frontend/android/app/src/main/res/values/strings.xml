@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Telegram Drive</string>
+    <string name="title_activity_main">Telegram Drive</string>
+    <string name="package_name">com.cameronamer.telegramdrive</string>
+    <string name="custom_url_scheme">com.cameronamer.telegramdrive</string>
+</resources>

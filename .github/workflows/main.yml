@@ -68,6 +68,10 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev
 
+      - name: install shared dependencies
+        working-directory: shared
+        run: npm ci
+
       - name: install frontend dependencies
         working-directory: app
         run: npm install

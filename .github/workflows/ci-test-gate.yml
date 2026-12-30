@@ -15,6 +15,7 @@ on:
       - "web-server/src/**"
       - "web-server/frontend/src/**"
       - "app/src/**"
+      - "shared/**"
       - ".github/workflows/ci-test-gate.yml"
 
 jobs:
@@ -51,6 +52,9 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: web/frontend/package-lock.json
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
       - name: Install dependencies (web/frontend)
         working-directory: web/frontend
         run: npm ci
@@ -71,6 +75,9 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: web-server/frontend/package-lock.json
+      - name: Install shared dependencies
+        working-directory: shared
+        run: npm ci
       - name: Install dependencies (web-server/frontend)
         working-directory: web-server/frontend
         run: npm ci

@@ -194,7 +194,16 @@ describe('Dashboard org mode unavailable-feature guards', () => {
     await openContextMenuAction('report.pdf', 'Share Link');
     const input = await screen.findByPlaceholderText('Link password (optional)');
     fireEvent.change(input, { target: { value: 'pw123' } });
-    fireEvent.click(screen.getByText('Copy link'));
+    fireEvent.click(screen.getByText('Next'));
+    const maxViews = await screen.findByPlaceholderText('e.g. 10');
+    fireEvent.change(maxViews, { target: { value: '10' } });
+    fireEvent.click(screen.getByText('Next'));
+    const slug = await screen.findByPlaceholderText('my-file');
+    fireEvent.change(slug, { target: { value: 'my-file' } });
+    fireEvent.click(screen.getByText('Create'));
+    const role = await screen.findByPlaceholderText('download');
+    fireEvent.change(role, { target: { value: 'download' } });
+    fireEvent.click(screen.getByText('Create'));
     await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
       expect.stringMatching(/not available in organization/i),
     ));
