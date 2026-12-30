@@ -175,6 +175,20 @@ pub async fn cmd_upload_file(
     bw_state: State<'_, BandwidthManager>,
 ) -> Result<String, String> {
     let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+
+    // Telegram accepts at most 8000 parts of 512 KiB per file (4 GiB), and only
+    // 4000 parts (2 GiB) for accounts without Telegram Premium. grammers does not
+    // check this, so the server rejects large files with FILE_PARTS_INVALID.
+    const MAX_PART_SIZE: u64 = 512 * 1024;
+    const MAX_UPLOAD_PARTS: u64 = 8000;
+    let parts = (size + MAX_PART_SIZE - 1) / MAX_PART_SIZE;
+    if parts > MAX_UPLOAD_PARTS {
+        return Err(format!(
+            "File is too large for Telegram ({:.2} GB). Telegram allows at most 4 GB per file with Telegram Premium, and 2 GB without it. Split or compress the file.",
+            size as f64 / 1_073_741_824.0
+        ));
+    }
+
     bw_state.can_transfer(size)?;
 
     let tid = transfer_id.unwrap_or_default();
@@ -228,7 +242,17 @@ pub async fn cmd_upload_file(
 
     let mut reader = StreamReader::new(stream);
     let uploaded_file = client.upload_stream(&mut reader, size as usize, filename).await
-        .map_err(|e| format!("Upload failed: {}", e))?;
+        .map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("FILE_PARTS_INVALID") {
+                format!(
+                    "File is too large for Telegram ({:.2} GB). Telegram allows at most 2 GB per file without Telegram Premium (4 GB with Premium). Split or compress the file.",
+                    size as f64 / 1_073_741_824.0
+                )
+            } else {
+                format!("Upload failed: {}", msg)
+            }
+        })?;
         
     let message = InputMessage::new().text("").file(uploaded_file);
     let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
