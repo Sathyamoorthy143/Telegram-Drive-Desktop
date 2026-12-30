@@ -487,7 +487,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
             </button>
             <button onClick={() => setShowInsights(true)} className="fixed bottom-6 left-[320px] z-40 p-3 bg-telegram-surface border border-telegram-border rounded-full shadow-lg hover:bg-telegram-hover text-telegram-secondary transition-all hover:scale-110" title="Storage Insights"><span className="text-xs font-bold">SI</span></button>
             <button onClick={() => setShowDuplicates(true)} className="fixed bottom-6 left-[368px] z-40 p-3 bg-telegram-surface border border-telegram-border rounded-full shadow-lg hover:bg-telegram-hover text-telegram-secondary transition-all hover:scale-110" title="Duplicate Finder"><span className="text-xs font-bold">DF</span></button>
-            <div className="fixed top-4 right-4 z-40 flex items-center gap-2"><NotificationCenter /><button onClick={() => setShowAutoSync(true)} className="px-2 py-1 text-xs font-bold rounded-full bg-telegram-surface border border-telegram-border shadow" title="Auto Sync">AS</button></div>
+            <div className="fixed bottom-6 right-6 z-40 flex items-center gap-2"><NotificationCenter /><button onClick={() => setShowAutoSync(true)} className="px-2 py-1 text-xs font-bold rounded-full bg-telegram-surface border border-telegram-border shadow" title="Auto Sync">AS</button></div>
 
             <main className="flex-1 flex flex-col" onClick={(e) => { if (e.target === e.currentTarget) setSelectedIds([]); }}>
                 <TopBar

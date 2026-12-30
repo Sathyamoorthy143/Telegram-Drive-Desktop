@@ -1528,7 +1528,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                     />
                 )}
                 {shareUrl && <ShareResultModal url={shareUrl} onClose={() => setShareUrl(null)} />}
-                <div className="fixed top-4 right-4 z-40 flex items-center gap-2">
+                <div className="fixed bottom-6 right-6 z-40 flex items-center gap-2">
                     <NotificationCenter />
                     <button onClick={() => setShowAutoSync(true)} className="px-2 py-1 text-xs font-bold rounded-full bg-telegram-surface border border-telegram-border shadow" title="Auto Sync">AS</button>
                 </div>
