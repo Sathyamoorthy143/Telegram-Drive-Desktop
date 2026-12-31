@@ -192,6 +192,9 @@ describe('Dashboard org mode unavailable-feature guards', () => {
     mockFilesState.files = [FILE_ROW];
     renderDashboard();
     await openContextMenuAction('report.pdf', 'Share Link');
+    const expiry = await screen.findByPlaceholderText('7');
+    fireEvent.change(expiry, { target: { value: '7' } });
+    fireEvent.click(screen.getByText('Next'));
     const input = await screen.findByPlaceholderText('Link password (optional)');
     fireEvent.change(input, { target: { value: 'pw123' } });
     fireEvent.click(screen.getByText('Next'));
