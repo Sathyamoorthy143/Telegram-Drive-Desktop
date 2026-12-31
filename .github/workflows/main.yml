@@ -92,3 +92,104 @@ jobs:
           prerelease: false
           projectPath: ./app
           args: ${{ matrix.args }}
+
+  android:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: prepare release version
+        id: release
+        shell: bash
+        run: |
+          BASE=$(node -p "const v=require('./app/package.json').version.split('.'); v[0]+'.'+v[1]")
+          PATCH=$(node -p "require('./app/package.json').version.split('.')[2]")
+          VERSION="${BASE}.$((PATCH + ${{ github.run_number }}))"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Android platform
+        run: |-
+          set -euo pipefail
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="${ANDROID_HOME:?ANDROID_HOME is not set}/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "platforms;android-37"
+          "$SDKMANAGER" --install "build-tools;37.0.0" || "$SDKMANAGER" --install "build-tools;36.0.0"
+
+      - name: install shared dependencies
+        working-directory: shared
+        run: npm ci
+
+      - name: install frontend dependencies
+        working-directory: web/frontend
+        run: npm ci
+
+      - name: build web app
+        working-directory: web/frontend
+        run: npm run build
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+
+      - name: Sync Capacitor project
+        working-directory: web/frontend
+        run: npx cap sync android
+
+      - name: Configure release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |-
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No keystore secret set; the release APK is debug-signed."
+          fi
+
+      - name: Build release APK
+        working-directory: web/frontend/android
+        env:
+          APP_VERSION_NAME: ${{ steps.release.outputs.version }}
+          APP_VERSION_CODE: ${{ github.run_number }}
+        run: |-
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-drive-android-${{ steps.release.outputs.version }}
+          path: web/frontend/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Publish APK to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.release.outputs.version }}
+          name: Telegram Drive v${{ steps.release.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          files: web/frontend/android/app/build/outputs/apk/release/app-release.apk
+          generate_release_notes: true
+          fail_on_unmatched_files: true
