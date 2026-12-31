@@ -19,23 +19,46 @@ export function useFileOperations(
     const handleDelete = async (id: number) => {
         const item = displayedFiles.find(f => f.id === id);
         const isFolder = item?.type === 'folder';
-        const title = isFolder ? "Delete Folder" : "Delete File";
-        const message = isFolder 
-            ? `Are you sure you want to delete the folder "${item.name}" and all its contents?`
-            : "Are you sure you want to delete this file?";
 
-        if (!await confirm({ title, message, confirmText: "Delete", variant: 'danger' })) return;
-        
         try {
             if (isFolder) {
+                if (!await confirm({
+                    title: "Delete Folder",
+                    message: `Are you sure you want to delete the folder "${item.name}" and all its contents?`,
+                    confirmText: "Delete",
+                    variant: 'danger',
+                })) return;
                 await invoke('cmd_delete_folder', { folderId: id });
                 queryClient.invalidateQueries({ queryKey: ['folders'] });
-            } else {
-                await invoke('cmd_delete_file', { messageId: id, folderId: activeFolderId });
+                queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
+                toast.success('Folder deleted');
+                pushNotification({ type: 'success', title: 'Folder deleted' });
+                return;
             }
+
+            // Files go to Trash first, with an Undo action in the toast.
+            await invoke('cmd_delete_file', {
+                messageId: id,
+                folderId: activeFolderId,
+                name: item?.name ?? `File ${id}`,
+                size: item?.size ?? 0,
+            });
             queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
-            toast.success(`${isFolder ? 'Folder' : 'File'} deleted`);
-            pushNotification({ type: 'success', title: `${isFolder ? 'Folder' : 'File'} deleted` });
+            toast.success('Moved to Trash', {
+                action: {
+                    label: 'Undo',
+                    onClick: async () => {
+                        try {
+                            await invoke('cmd_restore_from_trash', { messageIds: [id] });
+                            queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
+                            toast.success('Restored');
+                        } catch (e) {
+                            toast.error(`Restore failed: ${e}`);
+                        }
+                    },
+                },
+            });
+            pushNotification({ type: 'success', title: 'Moved to Trash', body: item?.name });
         } catch (e) {
             toast.error(`Delete failed: ${e}`);
         }
@@ -47,13 +70,20 @@ export function useFileOperations(
 
         let success = 0;
         let fail = 0;
+        const trashedIds: number[] = [];
         for (const id of selectedIds) {
             const item = displayedFiles.find(f => f.id === id);
             try {
                 if (item?.type === 'folder') {
                     await invoke('cmd_delete_folder', { folderId: id });
                 } else {
-                    await invoke('cmd_delete_file', { messageId: id, folderId: activeFolderId });
+                    await invoke('cmd_delete_file', {
+                        messageId: id,
+                        folderId: activeFolderId,
+                        name: item?.name ?? `File ${id}`,
+                        size: item?.size ?? 0,
+                    });
+                    trashedIds.push(id);
                 }
                 success++;
             } catch {
@@ -63,7 +93,24 @@ export function useFileOperations(
         setSelectedIds([]);
         queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
         queryClient.invalidateQueries({ queryKey: ['folders'] });
-        if (success > 0) { toast.success(`Deleted ${success} items.`); pushNotification({ type: 'success', title: 'Items deleted', body: `${success} items` }); }
+        if (success > 0) {
+            const undo = trashedIds.length > 0 ? {
+                action: {
+                    label: 'Undo',
+                    onClick: async () => {
+                        try {
+                            await invoke('cmd_restore_from_trash', { messageIds: trashedIds });
+                            queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
+                            toast.success(`Restored ${trashedIds.length} item(s)`);
+                        } catch (e) {
+                            toast.error(`Restore failed: ${e}`);
+                        }
+                    },
+                },
+            } : undefined;
+            toast.success(`Moved ${success} item(s) to Trash`, undo);
+            pushNotification({ type: 'success', title: 'Items moved to Trash', body: `${success} items` });
+        }
         if (fail > 0) toast.error(`Failed to delete ${fail} items.`);
     }
 

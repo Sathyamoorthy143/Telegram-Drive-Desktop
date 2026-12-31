@@ -5,11 +5,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 
 import { TelegramFile, BandwidthStats, FileClipboard, ViewSettings } from '../types';
-import { formatBytes, isMediaFile, isPdfFile } from '../utils';
+import { formatBytes, isMediaFile, isPdfFile, isImageFile, isVideoFile, isAudioFile, isArchiveFile } from '../utils';
 
 // Components
 import { Sidebar } from './dashboard/Sidebar';
-import { TopBar } from './dashboard/TopBar';
+import { TopBar, emptySearchFilters, type SearchFilters, type SavedSearch } from './dashboard/TopBar';
 import { FileExplorer } from './dashboard/FileExplorer';
 import { UploadQueue } from './dashboard/UploadQueue';
 import { DownloadQueue } from './dashboard/DownloadQueue';
@@ -25,6 +25,7 @@ import { PropertiesModal } from './dashboard/PropertiesModal';
 import { StorageInsights } from './StorageInsights';
 import { DuplicateFinder } from './DuplicateFinder';
 import { AutoSync } from './AutoSync';
+import { TrashPanel } from './dashboard/TrashPanel';
 
 // Hooks
 import { useTelegramConnection } from '../hooks/useTelegramConnection';
@@ -56,8 +57,17 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const [searchTerm, setSearchTerm] = useState("");
     const [searchResults, setSearchResults] = useState<TelegramFile[]>([]);
     const [isSearching, setIsSearching] = useState(false);
+    const [searchFilters, setSearchFilters] = useState<SearchFilters>(emptySearchFilters);
+    const [savedSearches, setSavedSearches] = useState<SavedSearch[]>(() => {
+        try {
+            const raw = localStorage.getItem('td_saved_searches');
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+        } catch { return []; }
+    });
     const [showSettingsModal, setShowSettingsModal] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
+    const [showTrash, setShowTrash] = useState(false);
     const [showInsights, setShowInsights] = useState(false);
     const [showDuplicates, setShowDuplicates] = useState(false);
     const [showAutoSync, setShowAutoSync] = useState(false);
@@ -117,9 +127,50 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
 
     const combinedFiles = [...subFolders, ...allFiles];
 
-    const displayedFiles = searchTerm.length > 2
+    const matchesSearchFilters = useCallback((f: TelegramFile) => {
+        if (f.type === 'folder') return !searchFilters.file_type && !searchFilters.min_size_mb && !searchFilters.max_size_mb;
+        const name = f.name.toLowerCase();
+        const ext = name.includes('.') ? name.split('.').pop() || '' : '';
+        if (searchFilters.file_type) {
+            const match = searchFilters.file_type === 'pdf' ? isPdfFile(name)
+                : searchFilters.file_type === 'image' ? isImageFile(name)
+                : searchFilters.file_type === 'video' ? isVideoFile(name)
+                : searchFilters.file_type === 'audio' ? isAudioFile(name)
+                : searchFilters.file_type === 'archive' ? isArchiveFile(name)
+                : searchFilters.file_type === 'doc' ? ['doc', 'docx', 'txt', 'md', 'rtf', 'odt', 'ppt', 'pptx', 'xls', 'xlsx', 'csv', 'json'].includes(ext)
+                : true;
+            if (!match) return false;
+        }
+        const mb = (f.size || 0) / (1024 * 1024);
+        const min = parseFloat(searchFilters.min_size_mb);
+        const max = parseFloat(searchFilters.max_size_mb);
+        if (!Number.isNaN(min) && mb < min) return false;
+        if (!Number.isNaN(max) && mb > max) return false;
+        return true;
+    }, [searchFilters]);
+
+    const baseFiles = searchTerm.length > 2
         ? searchResults
         : combinedFiles.filter((f: any) => f.name.toLowerCase().includes(searchTerm.toLowerCase()));
+    const displayedFiles = baseFiles.filter(matchesSearchFilters);
+
+    const persistSavedSearches = (next: SavedSearch[]) => {
+        setSavedSearches(next);
+        try { localStorage.setItem('td_saved_searches', JSON.stringify(next)); } catch {}
+    };
+    const saveCurrentSearch = () => {
+        const label = searchTerm.trim()
+            || [searchFilters.file_type && `${searchFilters.file_type} files`, searchFilters.min_size_mb && `>${searchFilters.min_size_mb}MB`, searchFilters.max_size_mb && `<${searchFilters.max_size_mb}MB`].filter(Boolean).join(' ')
+            || 'Search';
+        const entry: SavedSearch = { id: Date.now(), label, term: searchTerm.trim(), filters: { ...searchFilters } };
+        const next = [entry, ...savedSearches.filter(s => s.label !== label)].slice(0, 8);
+        persistSavedSearches(next);
+        toast.success(`Saved search "${label}"`);
+    };
+    const applySavedSearch = (s: SavedSearch) => {
+        setSearchTerm(s.term);
+        setSearchFilters({ ...emptySearchFilters, ...s.filters });
+    };
 
     const { data: bandwidth } = useQuery({
         queryKey: ['bandwidth'],
@@ -436,6 +487,16 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 {isDragging && internalDragFileId === null && <DragDropOverlay key="drag-drop-overlay" />}
                 {showSettingsModal && <SettingsModal onClose={() => setShowSettingsModal(false)} key="settings-modal" />}
                 {showHistory && <TransferLogs onClose={() => setShowHistory(false)} key="history-modal" />}
+                {showTrash && (
+                    <TrashPanel
+                        key="trash-panel"
+                        onClose={() => setShowTrash(false)}
+                        onChanged={() => {
+                            queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
+                            queryClient.invalidateQueries({ queryKey: ['folders'] });
+                        }}
+                    />
+                )}
                 {propertyFile && <PropertiesModal file={propertyFile} onClose={() => setPropertyFile(null)} key="props-modal" />}
             </AnimatePresence>
 
@@ -499,10 +560,17 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     onUpdateViewSettings={onUpdateViewSettings}
                     searchTerm={searchTerm}
                     onSearchChange={setSearchTerm}
+                    searchFilters={searchFilters}
+                    onSearchFiltersChange={setSearchFilters}
+                    savedSearches={savedSearches}
+                    onSaveSearch={saveCurrentSearch}
+                    onDeleteSavedSearch={(id) => persistSavedSearches(savedSearches.filter(s => s.id !== id))}
+                    onApplySavedSearch={applySavedSearch}
                     onOpenInsights={() => setShowInsights(true)}
                     onOpenDuplicates={() => setShowDuplicates(true)}
                     onOpenAutoSync={() => setShowAutoSync(true)}
                     onOpenHistory={() => setShowHistory(true)}
+                    onOpenTrash={() => setShowTrash(true)}
                     autoSyncActive={showAutoSync}
                     onSubmitSuggestion={(input) => invoke<void>('cmd_submit_suggestion', {
                         payload: { message: input.message, contact: input.contact ?? '' },

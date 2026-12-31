@@ -1,7 +1,7 @@
 import {
     HardDrive, Sun, Moon, ChevronDown,
     SlidersHorizontal, PanelRightClose, PanelRightOpen, FilePlus,
-    FolderPlus, ArrowUpDown, Check, List, Grid2X2, Search,
+    FolderPlus, ArrowUpDown, Check, List, Grid2X2,     Search, X, Bookmark,
     Clipboard, Scissors, Copy, Trash2
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
@@ -10,6 +10,10 @@ import { useTheme } from '../../context/ThemeContext';
 import { HeaderActions, headerIconButton } from '@shared/ui/HeaderActions';
 import type { SuggestionInput } from '@shared/ui/SuggestionButton';
 import { ViewSettings, SortField, GroupBy } from '../../types';
+
+export interface SearchFilters { file_type: string; min_size_mb: string; max_size_mb: string; }
+export interface SavedSearch { id: number; label: string; term: string; filters: SearchFilters; }
+export const emptySearchFilters: SearchFilters = { file_type: '', min_size_mb: '', max_size_mb: '' };
 
 interface TopBarProps {
     selectedIds: number[];
@@ -33,13 +37,22 @@ interface TopBarProps {
     onOpenHistory?: () => void;
     autoSyncActive?: boolean;
     onSubmitSuggestion?: (input: SuggestionInput) => Promise<void>;
+    onOpenTrash?: () => void;
+    searchFilters?: SearchFilters;
+    onSearchFiltersChange?: (filters: SearchFilters) => void;
+    savedSearches?: SavedSearch[];
+    onSaveSearch?: () => void;
+    onDeleteSavedSearch?: (id: number) => void;
+    onApplySavedSearch?: (s: SavedSearch) => void;
 }
 
 export function TopBar({
     selectedIds, onShowMoveModal, onBulkDownload, onBulkDelete,
     onManualUpload, onFolderUpload, onCreateFolder, onPaste, onCut, onCopy, canPaste,
     viewSettings, onUpdateViewSettings, searchTerm, onSearchChange,
-    onOpenInsights, onOpenDuplicates, onOpenAutoSync, onOpenHistory, autoSyncActive, onSubmitSuggestion
+    onOpenInsights, onOpenDuplicates, onOpenAutoSync, onOpenHistory, autoSyncActive, onSubmitSuggestion, onOpenTrash,
+    searchFilters = emptySearchFilters, onSearchFiltersChange,
+    savedSearches = [], onSaveSearch, onDeleteSavedSearch, onApplySavedSearch,
 }: TopBarProps) {
     const { theme, toggleTheme } = useTheme();
     const [activeDropdown, setActiveDropdown] = useState<'new' | 'sort' | 'view' | null>(null);
@@ -237,6 +250,96 @@ export function TopBar({
                         value={searchTerm}
                         onChange={(e) => onSearchChange(e.target.value)}
                     />
+                    <div className="absolute top-full right-0 mt-1 w-64 bg-telegram-surface border border-telegram-border rounded-xl shadow-2xl p-3 z-50 hidden group-focus-within:block hover:block">
+                        <p className="text-[10px] uppercase tracking-widest text-telegram-subtext font-bold mb-2">Filters</p>
+                        <label htmlFor="desktop-filter-type" className="text-[10px] text-telegram-subtext">Type</label>
+                        <select
+                            id="desktop-filter-type"
+                            value={searchFilters.file_type}
+                            onChange={e => onSearchFiltersChange?.({ ...searchFilters, file_type: e.target.value })}
+                            className="w-full mb-2 bg-black/20 border border-telegram-border rounded-lg px-2 py-1.5 text-xs text-telegram-text"
+                        >
+                            <option value="">All</option>
+                            <option value="pdf">PDF</option>
+                            <option value="image">Images</option>
+                            <option value="video">Video</option>
+                            <option value="audio">Audio</option>
+                            <option value="doc">Docs</option>
+                            <option value="archive">Archives</option>
+                        </select>
+                        <div className="flex gap-2 mb-2">
+                            <div className="flex-1">
+                                <label htmlFor="desktop-filter-min" className="text-[10px] text-telegram-subtext">Min MB</label>
+                                <input
+                                    id="desktop-filter-min"
+                                    inputMode="numeric"
+                                    value={searchFilters.min_size_mb}
+                                    onChange={e => onSearchFiltersChange?.({ ...searchFilters, min_size_mb: e.target.value.replace(/[^0-9.]/g, '') })}
+                                    placeholder="0"
+                                    className="w-full bg-black/20 border border-telegram-border rounded-lg px-2 py-1.5 text-xs text-telegram-text"
+                                />
+                            </div>
+                            <div className="flex-1">
+                                <label htmlFor="desktop-filter-max" className="text-[10px] text-telegram-subtext">Max MB</label>
+                                <input
+                                    id="desktop-filter-max"
+                                    inputMode="numeric"
+                                    value={searchFilters.max_size_mb}
+                                    onChange={e => onSearchFiltersChange?.({ ...searchFilters, max_size_mb: e.target.value.replace(/[^0-9.]/g, '') })}
+                                    placeholder="500"
+                                    className="w-full bg-black/20 border border-telegram-border rounded-lg px-2 py-1.5 text-xs text-telegram-text"
+                                />
+                            </div>
+                        </div>
+                        {onSearchFiltersChange && (searchFilters.file_type || searchFilters.min_size_mb || searchFilters.max_size_mb || searchTerm) && (
+                            <div className="flex items-center justify-between gap-2 mb-2">
+                                <button
+                                    type="button"
+                                    onClick={() => onSearchFiltersChange(emptySearchFilters)}
+                                    className="inline-flex items-center gap-1 text-[11px] text-telegram-subtext hover:text-telegram-text"
+                                >
+                                    <X className="h-3 w-3" aria-hidden="true" /> Clear filters
+                                </button>
+                                {onSaveSearch && (
+                                    <button
+                                        type="button"
+                                        onClick={onSaveSearch}
+                                        className="inline-flex items-center gap-1 rounded-lg bg-telegram-hover px-2 py-1 text-[11px] text-telegram-text hover:bg-telegram-primary/20"
+                                    >
+                                        <Bookmark className="h-3 w-3" aria-hidden="true" /> Save search
+                                    </button>
+                                )}
+                            </div>
+                        )}
+                        {savedSearches.length > 0 && (
+                            <div className="border-t border-telegram-border pt-2">
+                                <p className="text-[10px] uppercase tracking-widest text-telegram-subtext font-bold mb-1.5">Saved searches</p>
+                                <ul className="space-y-0.5 max-h-32 overflow-y-auto">
+                                    {savedSearches.map((s) => (
+                                        <li key={s.id} className="flex items-center gap-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => onApplySavedSearch?.(s)}
+                                                className="flex-1 text-left truncate rounded-md px-2 py-1 text-xs text-telegram-text hover:bg-telegram-hover"
+                                                title={`Apply "${s.label}"`}
+                                            >
+                                                {s.label}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => onDeleteSavedSearch?.(s.id)}
+                                                className="p-1 rounded-md text-telegram-subtext hover:bg-telegram-hover hover:text-telegram-text"
+                                                title={`Remove "${s.label}"`}
+                                                aria-label={`Remove saved search ${s.label}`}
+                                            >
+                                                <X className="h-3 w-3" aria-hidden="true" />
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                    </div>
                 </div>
 
                 <div className="w-px h-6 bg-telegram-border mx-1"></div>
@@ -268,6 +371,7 @@ export function TopBar({
                     onOpenAutoSync={onOpenAutoSync}
                     onOpenHistory={onOpenHistory}
                     onSubmitSuggestion={onSubmitSuggestion}
+                    onOpenTrash={onOpenTrash}
                     historyLabel="Recent transfers"
                     autoSyncActive={autoSyncActive}
                 />

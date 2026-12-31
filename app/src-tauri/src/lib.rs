@@ -117,6 +117,10 @@ pub fn run() {
             get_settings,
             save_settings,
             commands::cmd_submit_suggestion,
+            commands::cmd_get_trash,
+            commands::cmd_restore_from_trash,
+            commands::cmd_purge_trash,
+            commands::cmd_empty_trash,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

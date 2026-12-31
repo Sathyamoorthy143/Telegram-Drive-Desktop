@@ -545,10 +545,24 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                 api.logActivity('delete', `folder:${activeFolderId ?? 'root'}`, file?.name).catch(()=>{});
             }
             queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
-            toast.success('Moved to Trash');
+            const canUndo = !!file && file.type !== 'folder';
+            toast.success('Moved to Trash', canUndo ? {
+                action: {
+                    label: 'Undo',
+                    onClick: async () => {
+                        try {
+                            if (orgMode) await api.restoreOrgTrash(orgMode.org.id, id, file.folder_id ?? activeFolderId ?? undefined);
+                            else await api.restoreTrash(id, file.folder_id ?? activeFolderId ?? undefined);
+                            queryClient.invalidateQueries({ queryKey: ['files', activeFolderId] });
+                            refetchTrash?.();
+                            toast.success('Restored');
+                        } catch { toast.error('Could not restore file'); }
+                    },
+                },
+            } : undefined);
             pushNotification({ type: 'success', title: 'Moved to Trash' });
         } catch (e: any) { toast.error(orgErr(e, 'Delete failed')); }
-    }, [activeFolderId, displayedFiles, queryClient]);
+    }, [activeFolderId, displayedFiles, queryClient, orgMode, refetchTrash]);
 
     const handleBulkDelete = useCallback(async () => {
         if (selectedIds.length === 0) return;
@@ -803,9 +817,17 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
 
     const handleShare = useCallback(async (file: any) => {
         try {
+            const expiryRaw = await askPrompt({
+                title: 'Link expiry (days)',
+                message: `How many days should the link for "${file.name}" work? Empty = 7 days.`,
+                placeholder: '7',
+                confirmLabel: 'Next',
+            });
+            if (expiryRaw === null) return;
+            const expiryDays = Math.max(1, Math.min(365, Number(expiryRaw?.trim() || 7) || 7));
             const password = await askPrompt({
                 title: 'Share file',
-                message: `Create a 7-day link for "${file.name}". Optional password below (empty = open link).`,
+                message: `Create a ${expiryDays}-day link for "${file.name}". Optional password below (empty = open link).`,
                 placeholder: 'Link password (optional)',
                 confirmLabel: 'Next',
             });
@@ -836,7 +858,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
             const res: any = await api.createShare(
                 file.id,
                 file.folder_id ?? activeFolderId ?? undefined,
-                7,
+                expiryDays,
                 password?.trim() || undefined,
                 maxViews,
                 customSlug?.trim() || undefined,

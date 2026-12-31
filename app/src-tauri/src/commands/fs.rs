@@ -459,38 +459,30 @@ pub async fn cmd_upload_folder(
     Ok("Folder upload complete".to_string())
 }
 
-#[tauri::command]
-pub async fn cmd_delete_file(
-    message_id: i32,
+/// Delete one Telegram message from a folder, including every sibling part of
+/// a split large file. Used by Trash purge and empty trash.
+pub(crate) async fn delete_telegram_message(
+    client: &Client,
+    state: &TelegramState,
     folder_id: Option<i64>,
-    state: State<'_, TelegramState>,
-) -> Result<bool, String> {
-    let client_opt = { state.client.lock().await.clone() };
-    if client_opt.is_none() { 
-         log::info!("[MOCK] Deleted message {} from folder {:?}", message_id, folder_id);
-        return Ok(true); 
-    }
-    let client = client_opt.unwrap();
-
-    let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
+    message_id: i32,
+) -> Result<(), String> {
+    let peer = resolve_peer(client, folder_id, &state.peer_cache).await?;
     let mut delete_ids = vec![message_id];
 
-    // If this message is part of a split large file, delete every sibling part.
     let messages = client
         .get_messages_by_id(&peer, &[message_id])
         .await
         .map_err(|e| e.to_string())?;
     if let Some(msg) = messages.into_iter().flatten().next() {
-        if let Some(media) = msg.media() {
-            if let Media::Document(d) = media {
-                if let Some((base, _)) = split_part_name(d.name()) {
-                    let mut iter = client.iter_messages(&peer);
-                    while let Some(m) = iter.next().await.map_err(|e| e.to_string())? {
-                        if let Some(Media::Document(pd)) = m.media() {
-                            if let Some((b, _)) = split_part_name(pd.name()) {
-                                if b == base && !delete_ids.contains(&m.id()) {
-                                    delete_ids.push(m.id());
-                                }
+        if let Some(Media::Document(d)) = msg.media() {
+            if let Some((base, _)) = split_part_name(d.name()) {
+                let mut iter = client.iter_messages(&peer);
+                while let Some(m) = iter.next().await.map_err(|e| e.to_string())? {
+                    if let Some(Media::Document(pd)) = m.media() {
+                        if let Some((b, _)) = split_part_name(pd.name()) {
+                            if b == base && !delete_ids.contains(&m.id()) {
+                                delete_ids.push(m.id());
                             }
                         }
                     }
@@ -500,6 +492,35 @@ pub async fn cmd_delete_file(
     }
 
     client.delete_messages(&peer, &delete_ids).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Move a file to the local Trash instead of deleting it at once. The Telegram
+/// message stays in the folder until the user removes it from Trash, so Undo
+/// and Restore work without re-uploading.
+#[tauri::command]
+pub async fn cmd_delete_file(
+    message_id: i32,
+    folder_id: Option<i64>,
+    name: Option<String>,
+    size: Option<u64>,
+    app: tauri::AppHandle,
+) -> Result<bool, String> {
+    let deleted_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    crate::commands::trash::add_trash_entry(
+        &app,
+        crate::commands::trash::TrashEntry {
+            message_id: message_id as i64,
+            folder_id,
+            name: name.unwrap_or_else(|| format!("File {}", message_id)),
+            size: size.unwrap_or(0),
+            deleted_at,
+        },
+    )?;
+    log::info!("Moved message {} from folder {:?} to Trash", message_id, folder_id);
     Ok(true)
 }
 
@@ -877,6 +898,7 @@ pub async fn cmd_get_folder_properties(
 #[tauri::command]
 pub async fn cmd_get_files(
     folder_id: Option<i64>,
+    app: tauri::AppHandle,
     state: State<'_, TelegramState>,
 ) -> Result<Vec<FileMetadata>, String> {
     let client_opt = { state.client.lock().await.clone() };
@@ -886,6 +908,7 @@ pub async fn cmd_get_files(
     }
     let client = client_opt.unwrap();
     let mut files = Vec::new();
+    let hidden = crate::commands::trash::trashed_ids_in(&app, folder_id);
     
     let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
 
@@ -903,6 +926,9 @@ pub async fn cmd_get_files(
                 Media::Photo(_) => ("Photo.jpg".to_string(), 0, Some("image/jpeg".into()), Some("jpg".into())),
                 _ => ("Unknown".to_string(), 0, None, None),
             };
+            if hidden.contains(&(msg.id() as i64)) {
+                continue;
+            }
             files.push(FileMetadata {
                 id: msg.id() as i64, folder_id, name, size: size as u64, mime_type: mime, file_ext: ext, created_at: msg.date().to_string(), icon_type: "file".into()
             });
@@ -915,6 +941,7 @@ pub async fn cmd_get_files(
 #[tauri::command]
 pub async fn cmd_search_global(
     query: String,
+    app: tauri::AppHandle,
     state: State<'_, TelegramState>,
 ) -> Result<Vec<FileMetadata>, String> {
     let client_opt = { state.client.lock().await.clone() };
@@ -923,6 +950,7 @@ pub async fn cmd_search_global(
     }
     let client = client_opt.unwrap();
     let mut files = Vec::new();
+    let hidden = crate::commands::trash::all_trashed_ids(&app);
     
     log::info!("Searching global for: {}", query);
 
@@ -958,6 +986,9 @@ pub async fn cmd_search_global(
                             tl::enums::Peer::User(u) => Some(u.user_id),
                             tl::enums::Peer::Chat(c) => Some(c.chat_id),
                         };
+                        if hidden.contains(&(m.id as i64)) {
+                            continue;
+                        }
                         files.push(FileMetadata {
                             id: m.id as i64, folder_id, name, size,
                             mime_type: Some(mime), file_ext: ext,
@@ -984,6 +1015,9 @@ pub async fn cmd_search_global(
                             tl::enums::Peer::User(u) => Some(u.user_id),
                             tl::enums::Peer::Chat(c) => Some(c.chat_id),
                         };
+                        if hidden.contains(&(m.id as i64)) {
+                            continue;
+                        }
                         files.push(FileMetadata {
                             id: m.id as i64, folder_id, name, size,
                             mime_type: Some(mime), file_ext: ext,

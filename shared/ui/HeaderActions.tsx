@@ -1,4 +1,4 @@
-import { BarChart3, Files, FolderSync, History } from 'lucide-react';
+import { BarChart3, Files, FolderSync, History, Trash2 } from 'lucide-react';
 import { NotificationCenter } from './NotificationCenter';
 import { SuggestionButton, type SuggestionInput } from './SuggestionButton';
 
@@ -9,6 +9,8 @@ export interface HeaderActionsProps {
   onOpenHistory?: () => void;
   /** Sends a user suggestion. Shows the suggestion button when set. */
   onSubmitSuggestion?: (input: SuggestionInput) => Promise<void>;
+  /** Opens Trash. Shows the trash button when set (desktop app). */
+  onOpenTrash?: () => void;
   /** Tooltip for the history button. */
   historyLabel?: string;
   /** Highlights Auto Sync while it is open. */
@@ -29,11 +31,12 @@ export function HeaderActions({
   onOpenAutoSync,
   onOpenHistory,
   onSubmitSuggestion,
+  onOpenTrash,
   historyLabel = 'Recent activity',
   autoSyncActive = false,
   className = '',
 }: HeaderActionsProps) {
-  const hasAny = onOpenInsights || onOpenDuplicates || onOpenAutoSync || onOpenHistory || onSubmitSuggestion;
+  const hasAny = onOpenInsights || onOpenDuplicates || onOpenAutoSync || onOpenHistory || onSubmitSuggestion || onOpenTrash;
   if (!hasAny) return null;
 
   return (
@@ -83,6 +86,17 @@ export function HeaderActions({
           aria-label={`Open ${historyLabel}`}
         >
           <History className="h-4 w-4" aria-hidden="true" />
+        </button>
+      )}
+      {onOpenTrash && (
+        <button
+          type="button"
+          onClick={onOpenTrash}
+          className={headerIconButton}
+          title="Trash"
+          aria-label="Open Trash"
+        >
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
         </button>
       )}
       {onSubmitSuggestion && (
