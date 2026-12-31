@@ -1,6 +1,7 @@
 use actix_web::{get, web, App, HttpServer, HttpResponse, Responder};
 use actix_cors::Cors;
 use crate::commands::TelegramState;
+use crate::commands::fs::split_part_name;
 use crate::commands::utils::resolve_peer;
 use grammers_client::types::Media;
 
@@ -63,7 +64,7 @@ async fn stream_media(
             Ok(peer) => {
                 log::debug!("Stream request: Peer resolved, fetching message {}...", message_id);
                 // Try to fetch message efficiently
-                 match client.get_messages_by_id(peer, &[message_id]).await {
+                 match client.get_messages_by_id(&peer, &[message_id]).await {
                     Ok(messages) => {
                         if let Some(Some(msg)) = messages.first() {
                             if let Some(media) = msg.media() {
@@ -76,7 +77,75 @@ async fn stream_media(
                                 
                                 let mime = mime_type_from_media(&media);
                                 log::debug!("Stream request: Starting download for msg {} (mime: {}, size: {})", message_id, mime, size);
-                                
+
+                                // Large files are stored as `.partNNN` messages. Find all
+                                // sibling parts so playback streams the joined file.
+                                let mut part_base: Option<String> = None;
+                                if let Media::Document(d) = &media {
+                                    if let Some((base, _)) = split_part_name(d.name()) {
+                                        part_base = Some(base);
+                                    }
+                                }
+                                let mut part_ids: Vec<(u32, i32, u64)> = Vec::new();
+                                if let Some(base) = &part_base {
+                                    let mut iter = client.iter_messages(&peer);
+                                    loop {
+                                        match iter.next().await {
+                                            Ok(Some(m)) => {
+                                                if let Some(Media::Document(pd)) = m.media() {
+                                                    if let Some((b, n)) = split_part_name(pd.name()) {
+                                                        if &b == base {
+                                                            part_ids.push((n, m.id(), pd.size() as u64));
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Ok(None) => break,
+                                            Err(e) => {
+                                                log::warn!("Stream request: part scan failed for msg {}: {}", message_id, e);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if !part_ids.is_empty() {
+                                    part_ids.sort_by_key(|(n, _, _)| *n);
+                                    let total_size: u64 = part_ids.iter().map(|(_, _, s)| *s).sum();
+                                    let client_s = client.clone();
+                                    let peer_s = peer.clone();
+                                    let parts = part_ids.clone();
+                                    let stream = async_stream::stream! {
+                                        for (_n, mid, _sz) in parts {
+                                            let msgs = match client_s.get_messages_by_id(&peer_s, &[mid]).await {
+                                                Ok(m) => m,
+                                                Err(e) => {
+                                                    log::error!("Stream error: failed to fetch part {} of msg {}: {}", mid, message_id, e);
+                                                    break;
+                                                }
+                                            };
+                                            let Some(Some(m)) = msgs.first() else { continue; };
+                                            let Some(part_media) = m.media() else { continue; };
+                                            let mut download_iter = client_s.iter_download(&part_media).chunk_size(512 * 1024);
+                                            while let Some(chunk) = download_iter.next().await.transpose() {
+                                                match chunk {
+                                                    Ok(bytes) => yield Ok::<_, actix_web::Error>(web::Bytes::from(bytes)),
+                                                    Err(e) => {
+                                                        log::error!("Stream error on part {} of msg {}: {}", mid, message_id, e);
+                                                        return;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    };
+
+                                    return HttpResponse::Ok()
+                                        .insert_header(("Content-Type", mime))
+                                        .insert_header(("Content-Length", total_size.to_string()))
+                                        .insert_header(("Cache-Control", "private, max-age=120"))
+                                        .streaming(stream);
+                                }
+
                                 // Create chunk-streaming response with maximized 512 KB chunks for smooth streaming
                                 let mut download_iter = client.iter_download(&media).chunk_size(512 * 1024);
                                 let stream = async_stream::stream! {

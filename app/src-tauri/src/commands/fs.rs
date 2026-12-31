@@ -1,17 +1,132 @@
 use tauri::{State, Emitter};
 use grammers_client::types::{Media, Peer};
-use grammers_client::InputMessage;
+use grammers_client::{Client, InputMessage};
 use grammers_tl_types as tl;
 use crate::TelegramState;
 use crate::models::{FolderMetadata, FileMetadata};
 use crate::bandwidth::BandwidthManager;
 use crate::commands::utils::{resolve_peer, map_error};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use walkdir::WalkDir;
 use futures::StreamExt;
 use tokio_util::codec::{BytesCodec, FramedRead};
 use tokio_util::io::StreamReader;
 use std::time::Instant;
+
+/// Parse a split file name like `movie.mkv.part002` into (base name, part number).
+/// Large files over the Telegram per-file limit are stored as hidden parts but
+/// shown to the user as one file.
+pub(crate) fn split_part_name(name: &str) -> Option<(String, u32)> {
+    let idx = name.rfind(".part")?;
+    let suffix = &name[idx + 5..];
+    if suffix.is_empty() || !suffix.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let num = suffix.parse::<u32>().ok()?;
+    let base = name[..idx].to_string();
+    if base.is_empty() {
+        return None;
+    }
+    Some((base, num))
+}
+
+/// Merge `.partNNN` entries that belong to the same base file into one entry.
+/// The virtual entry uses the first part's message id and the total size.
+fn group_part_files(files: Vec<FileMetadata>) -> Vec<FileMetadata> {
+    let mut result = Vec::new();
+    let mut groups: HashMap<(Option<i64>, String), Vec<(u32, FileMetadata)>> = HashMap::new();
+    let mut order: Vec<(Option<i64>, String)> = Vec::new();
+
+    for file in files {
+        if let Some((base, num)) = split_part_name(&file.name) {
+            let key = (file.folder_id, base);
+            if !groups.contains_key(&key) {
+                order.push(key.clone());
+            }
+            groups.entry(key).or_default().push((num, file));
+        } else {
+            result.push(file);
+        }
+    }
+
+    for key in order {
+        if let Some(mut parts) = groups.remove(&key) {
+            parts.sort_by_key(|(num, _)| *num);
+            let first = parts[0].1.clone();
+            let total_size = parts.iter().map(|(_, f)| f.size).sum();
+            let ext = Path::new(&key.1)
+                .extension()
+                .and_then(|e| e.to_str().map(|s| s.to_string()))
+                .or(first.file_ext.clone());
+            result.push(FileMetadata {
+                id: first.id,
+                folder_id: first.folder_id,
+                name: key.1.clone(),
+                size: total_size,
+                mime_type: first.mime_type.clone(),
+                file_ext: ext,
+                created_at: first.created_at.clone(),
+                icon_type: "file".into(),
+            });
+        }
+    }
+
+    result
+}
+
+/// Expand selected message ids so a virtual split file acts on every part.
+/// Normal (single-message) files pass through unchanged.
+async fn expand_part_message_ids(
+    client: &Client,
+    peer: &Peer,
+    ids: &[i32],
+) -> Result<Vec<i32>, String> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let selected = client
+        .get_messages_by_id(peer, ids)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut wanted_bases: HashSet<String> = HashSet::new();
+    let mut selected_parts: HashSet<i32> = HashSet::new();
+    for msg in selected.into_iter().flatten() {
+        if let Some(media) = msg.media() {
+            if let Media::Document(d) = media {
+                if let Some((base, _)) = split_part_name(d.name()) {
+                    wanted_bases.insert(base);
+                    selected_parts.insert(msg.id());
+                }
+            }
+        }
+    }
+
+    if wanted_bases.is_empty() {
+        return Ok(ids.to_vec());
+    }
+
+    let mut expanded: Vec<i32> = ids
+        .iter()
+        .copied()
+        .filter(|id| !selected_parts.contains(id))
+        .collect();
+    let mut seen: HashSet<i32> = expanded.iter().copied().collect();
+    let mut iter = client.iter_messages(peer);
+    while let Some(msg) = iter.next().await.map_err(|e| e.to_string())? {
+        if let Some(media) = msg.media() {
+            if let Media::Document(d) = media {
+                if let Some((base, _)) = split_part_name(d.name()) {
+                    if wanted_bases.contains(&base) && seen.insert(msg.id()) {
+                        expanded.push(msg.id());
+                    }
+                }
+            }
+        }
+    }
+    Ok(expanded)
+}
 
 #[tauri::command]
 pub async fn cmd_create_folder(
@@ -177,18 +292,9 @@ pub async fn cmd_upload_file(
     let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
 
     // Telegram accepts at most 8000 parts of 512 KiB per file (4 GiB), and only
-    // 4000 parts (2 GiB) for accounts without Telegram Premium. grammers does not
-    // check this, so the server rejects large files with FILE_PARTS_INVALID.
-    const MAX_PART_SIZE: u64 = 512 * 1024;
-    const MAX_UPLOAD_PARTS: u64 = 8000;
-    let parts = (size + MAX_PART_SIZE - 1) / MAX_PART_SIZE;
-    if parts > MAX_UPLOAD_PARTS {
-        return Err(format!(
-            "File is too large for Telegram ({:.2} GB). Telegram allows at most 4 GB per file with Telegram Premium, and 2 GB without it. Split or compress the file.",
-            size as f64 / 1_073_741_824.0
-        ));
-    }
-
+    // 4000 parts (2 GiB) for accounts without Telegram Premium. Larger files are
+    // split into multiple hidden `.partNNN` messages below and shown in the UI as
+    // one virtual file.
     bw_state.can_transfer(size)?;
 
     let tid = transfer_id.unwrap_or_default();
@@ -367,7 +473,33 @@ pub async fn cmd_delete_file(
     let client = client_opt.unwrap();
 
     let peer = resolve_peer(&client, folder_id, &state.peer_cache).await?;
-    client.delete_messages(&peer, &[message_id]).await.map_err(|e| e.to_string())?;
+    let mut delete_ids = vec![message_id];
+
+    // If this message is part of a split large file, delete every sibling part.
+    let messages = client
+        .get_messages_by_id(&peer, &[message_id])
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(msg) = messages.into_iter().flatten().next() {
+        if let Some(media) = msg.media() {
+            if let Media::Document(d) = media {
+                if let Some((base, _)) = split_part_name(d.name()) {
+                    let mut iter = client.iter_messages(&peer);
+                    while let Some(m) = iter.next().await.map_err(|e| e.to_string())? {
+                        if let Some(Media::Document(pd)) = m.media() {
+                            if let Some((b, _)) = split_part_name(pd.name()) {
+                                if b == base && !delete_ids.contains(&m.id()) {
+                                    delete_ids.push(m.id());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    client.delete_messages(&peer, &delete_ids).await.map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -558,13 +690,14 @@ pub async fn cmd_move_files(
     if !message_ids.is_empty() && source_folder_id != target_folder_id {
         let source_peer = resolve_peer(&client, source_folder_id, &state.peer_cache).await?;
         let target_peer = resolve_peer(&client, target_folder_id, &state.peer_cache).await?;
+        let move_ids = expand_part_message_ids(&client, &source_peer, &message_ids).await?;
 
-        match client.forward_messages(&target_peer, &message_ids, &source_peer).await {
+        match client.forward_messages(&target_peer, &move_ids, &source_peer).await {
             Ok(_) => {},
             Err(e) => return Err(format!("Forward failed: {}", e)),
         }
         
-        match client.delete_messages(&source_peer, &message_ids).await {
+        match client.delete_messages(&source_peer, &move_ids).await {
             Ok(_) => {},
             Err(e) => return Err(format!("Delete original failed: {}", e)),
         }
@@ -650,8 +783,9 @@ pub async fn cmd_copy_files(
     if !message_ids.is_empty() && source_folder_id != target_folder_id {
         let source_peer = resolve_peer(&client, source_folder_id, &state.peer_cache).await?;
         let target_peer = resolve_peer(&client, target_folder_id, &state.peer_cache).await?;
+        let copy_ids = expand_part_message_ids(&client, &source_peer, &message_ids).await?;
 
-        client.forward_messages(&target_peer, &message_ids, &source_peer).await
+        client.forward_messages(&target_peer, &copy_ids, &source_peer).await
             .map_err(|e| format!("Copy (Forward) failed: {}", e))?;
     }
 
@@ -775,7 +909,7 @@ pub async fn cmd_get_files(
         }
     }
 
-    Ok(files)
+    Ok(group_part_files(files))
 }
 
 #[tauri::command]
@@ -861,7 +995,7 @@ pub async fn cmd_search_global(
         }
     }
 
-    Ok(files)
+    Ok(group_part_files(files))
 }
 
 #[tauri::command]
