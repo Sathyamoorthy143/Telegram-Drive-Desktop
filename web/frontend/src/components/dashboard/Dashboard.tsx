@@ -43,6 +43,7 @@ import { StorageInsights } from './StorageInsights';
 import { DuplicateFinder } from './DuplicateFinder';
 import { AutoSync } from './AutoSync';
 import { pushNotification } from '@shared/ui/notifications';
+import { setUploadKeepAwake } from '../../lib/wakeLock';
 import { ShareResultModal } from './ShareResultModal';
 import { LockScreen } from '../LockScreen';
 import { OrgMembersPanel } from '../org/OrgMembersPanel';
@@ -1138,6 +1139,37 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
         if (files.length === 0) return;
         stageFilesForUpload(files);
     }, [stageFilesForUpload]);
+
+    // Android share target: text or a file shared from another app calls this.
+    useEffect(() => {
+        const onShare = async (ev: Event) => {
+            const detail = ((ev as CustomEvent).detail || {}) as { text?: string; fileName?: string; mime?: string; dataUrl?: string };
+            try {
+                let file: File | null = null;
+                if (detail.dataUrl) {
+                    const res = await fetch(detail.dataUrl);
+                    const blob = await res.blob();
+                    file = new File([blob], detail.fileName || 'shared-file', { type: detail.mime || blob.type || 'application/octet-stream' });
+                } else if (detail.text) {
+                    file = new File([detail.text], `shared-note-${Date.now()}.txt`, { type: 'text/plain' });
+                }
+                if (!file) return;
+                const ids = stageFilesForUpload([file]);
+                if (ids.length > 0) handleStartSelectedUploads(ids);
+                toast.success(`Uploading shared item: ${file.name}`);
+            } catch {
+                toast.error('Could not upload the shared item');
+            }
+        };
+        window.addEventListener('td:share', onShare);
+        return () => window.removeEventListener('td:share', onShare);
+    }, [stageFilesForUpload, handleStartSelectedUploads]);
+
+    // Keep the screen on while uploads run (useful on phones and tablets).
+    useEffect(() => {
+        const active = uploadQueue.some((q) => q.status === 'uploading' || q.status === 'pending');
+        setUploadKeepAwake(active);
+    }, [uploadQueue]);
 
     // View settings
     const onUpdateViewSettings = useCallback((s: Partial<ViewSettings>) => {

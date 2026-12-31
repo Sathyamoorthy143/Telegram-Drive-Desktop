@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Folder, Eye, HardDrive, Plus } from 'lucide-react';
 import { TelegramFile } from '../../types';
 import { FileTypeIcon } from '../FileTypeIcon';
@@ -23,11 +23,38 @@ export function FileListItem({
 }: FileListItemProps) {
     const [isDragOver, setIsDragOver] = useState(false);
     const isFolder = file.type === 'folder';
+    const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const touchStart = useRef<{ x: number; y: number } | null>(null);
+
+    // Long-press opens the same context menu as right-click (touch devices).
+    const handleLongPressStart = (e: React.TouchEvent) => {
+        const t = e.touches[0];
+        if (!t) return;
+        touchStart.current = { x: t.clientX, y: t.clientY };
+        longPressTimer.current = setTimeout(() => {
+            handleContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: t.clientX, clientY: t.clientY } as unknown as React.MouseEvent, file);
+        }, 500);
+    };
+    const handleLongPressMove = (e: React.TouchEvent) => {
+        const t = e.touches[0];
+        if (!t || !touchStart.current) return;
+        if (Math.abs(t.clientX - touchStart.current.x) > 10 || Math.abs(t.clientY - touchStart.current.y) > 10) {
+            if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; }
+        }
+    };
+    const handleLongPressEnd = () => {
+        if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; }
+        touchStart.current = null;
+    };
 
     return (
         <div
             onClick={(e) => onFileClick(e, file.id)}
             onContextMenu={(e) => handleContextMenu(e, file)}
+            onTouchStart={handleLongPressStart}
+            onTouchMove={handleLongPressMove}
+            onTouchEnd={handleLongPressEnd}
+            onTouchCancel={handleLongPressEnd}
             draggable
             onDragStart={(e) => {
                 if (onDragStart) onDragStart(file.id);
