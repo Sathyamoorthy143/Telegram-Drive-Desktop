@@ -12,8 +12,6 @@ on:
     paths:
       - "web/backend/**"
       - "web/frontend/**"
-      - "web-server/src/**"
-      - "web-server/frontend/src/**"
       - "app/src/**"
       - "shared/**"
       - ".github/workflows/ci-test-gate.yml"
@@ -65,22 +63,3 @@ jobs:
         working-directory: web/frontend
         run: npm test
 
-  frontend-web-server-tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Setup Node 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web-server/frontend/package-lock.json
-      - name: Install shared dependencies
-        working-directory: shared
-        run: npm ci
-      - name: Install dependencies (web-server/frontend)
-        working-directory: web-server/frontend
-        run: npm ci
-      - name: TypeScript check
-        working-directory: web-server/frontend
-        run: npx tsc --noEmit

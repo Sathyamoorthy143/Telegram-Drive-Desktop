@@ -44,8 +44,10 @@ The canonical [`web/README.md`](web/README.md) covers:
 |---------|--------------|
 | `app/` | 🖥️ **Desktop App** — Tauri + Rust + React (native installers) |
 | `web/` | 🌐 **Web App** — `web/frontend` (React+Vite) + `web/backend` (Rust Actix-web) |
-| `web-server/` | 📦 **All-in-One** — backend + frontend in one binary (Docker/Render/Vercel) |
-| `ai_proxy.py` | 🤖 **AI Helper** — standalone Flask proxy to Google Gemini |
+| `web/frontend/android/` | 📱 **Android App** — Capacitor shell around the web build (APK in Releases) |
+| `shared/ui/` | 🧩 **Shared UI** — header tools, command palette, insights, notifications |
+| `supabase/migrations/` | 🗄️ **Database SQL** — run these in the Supabase SQL editor |
+| `web-server/` | 📦 **Legacy All-in-One** — old copy, no longer tested in CI |
 | `screenshots/` | 📸 UI screenshots |
 | `.github/workflows/` | ⚙️ CI/CD workflows |
 

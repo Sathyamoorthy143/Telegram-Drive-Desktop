@@ -77,21 +77,21 @@ subfolder only.
 
 `GET /api/events` is an SSE stream. The backend broadcasts in-process events:
 `file.uploaded`, `file.deleted`, `folder.updated`, `session.revoked`,
-`org.alert`. Clients invalidate the relevant TanStack Query keys. The
-`retention` worker and SSE relay only work on the single Render instance (by
+`org.alert`. Clients invalidate the relevant TanStack Query keys. The trash
+purge watchers and the SSE relay only work on the single Render instance (by
 design).
 
 ## Offline
 
-- `web/frontend/public/sw.js` caches the app shell and API GETs (network-first).
-- `src/lib/offline/db.ts` keeps folder listings, thumbnails and an outbox in
-  IndexedDB; `src/lib/offline/sync.ts` replays queued mutations when back online.
-- Upload sessions already persist resumable state (`src/lib/uploadSession.ts`).
+- `web/frontend/public/sw.js` caches the app shell and API GETs (network-first,
+  cached fallback when offline).
+- Upload sessions persist resumable state in `src/lib/uploadSession.ts`.
+- Thumbnails are cached client-side in `src/lib/thumbnailCache.ts`.
 
 ## Platform shells
 
 | Shell | Path | Notes |
 |---|---|---|
 | Web / PWA | `web/frontend` | Cloudflare Pages, manifest + service worker, installable on Android/iOS |
-| Desktop | `app/` (Tauri 2) | Thin shell: `VITE_API_URL` points at the shared backend; updater via GitHub Releases |
-| Mobile | PWA first; Android via Tauri 2 shell | Camera upload, share-target, barcode scan, biometric lock (see `src/lib/platform.ts`) |
+| Android | `web/frontend/android` (Capacitor) | Wraps the same web build; built in CI and attached to GitHub Releases as `Telegram-Drive-Android-<ver>.apk` |
+| Windows / Linux / macOS | `app/` (Tauri 2) | Separate local shell that talks to Telegram directly through its own Rust backend. It does not use `web/backend` or Supabase, so cloud-only features (org mode, share links, versions) are not in it yet. |

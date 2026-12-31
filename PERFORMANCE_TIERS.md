@@ -1,91 +1,59 @@
 # 📍 LIVE STATUS
-> **Currently working on:** 🟣 TIER 4 — Differentiating Features — 2/7 DONE
-> **Tier 1:** ✅ COMPLETE (7/7 done, pushed `2db4c53`)
-> **Tier 2:** ✅ COMPLETE (15/15 done, pushed `9c38ca4` → `daa6a4a` → `b48d77b`)
-> **Tier 3:** ✅ 4/5 DONE — #19 E2E smoke test pending
-> **Tier 4:** 🔵 IN PROGRESS (Storage insights ✅, Duplicate finder ✅, pushed `17bc088`)
-> **Test suite:** 65 backend + 111 frontend tests green; tsc clean; vite build green
+
+> **Current focus:** cross-platform gaps — Android shell polish and Windows desktop parity
+> **Tier 1:** ✅ COMPLETE
+> **Tier 2:** ✅ COMPLETE
+> **Tier 3:** ✅ mostly complete — E2E smoke test still a skipped skeleton
+> **Tier 4:** ✅ core features built (Storage Insights, Duplicate Finder with deep scan, trash auto-purge, share upgrades, folder grants, Telegram bot, WebDAV gateway)
+> **Tests:** `web/backend` cargo tests, `web/frontend` vitest + tsc run in CI; Windows app has no test runner yet
 
 ---
 
-# Tier 2 — Experience 🔵 COMPLETE
+# Tier 2 — Experience ✅
 
-- [x] #1 Bundle diet — export libs already dynamic (`docx`, `pptxgenjs`); lazy-load 3D scenes; expanded manualChunks (react/motion/query/three/pdf/office/editor/icons)
-- [x] #2 Thumbnails — backend immutable cache headers already set; added frontend LRU thumbnail cache + `loading="lazy"`/`decoding="async"` on images
-- [x] #3 Backend response compression — actix `Compression` middleware (gzip + brotli); skips media/206 automatically
-- [x] #4 HTTP Range for previews — backend Range/206 already existed; text preview now fetches only first 256KB via Range
-- [x] #5 React Query tuning — 30s staleTime, 5min gcTime, `keepPreviousData` on folder list, sidebar hover prefetch, optimistic star toggle
-- [x] #6 Grid virtualization — flattened grouped rows into one `useVirtualizer` (headers + card rows), deterministic heights, only the visible slice mounts
-- [x] #7 Fast-transfer — already implemented (`forward_and_delete`, `worker_count_for`); verified in use
+- [x] #1 Bundle diet — heavy export/editor libs are lazy-loaded; vendor chunks split in `web/frontend/vite.config.ts`
+- [x] #2 Thumbnails — frontend LRU cache + lazy images; backend sets cache headers
+- [x] #3 Backend compression — actix `Compression` (gzip/brotli) skips media and 206 responses
+- [x] #4 HTTP Range for previews — backend supports Range/206; text preview fetches the first 256 KB
+- [x] #5 React Query tuning — 30 s staleTime, `keepPreviousData`, optimistic star toggle
+- [x] #6 Grid virtualization — one `useVirtualizer` over grouped rows
+- [x] #7 Fast transfer — `fast_transfer.rs` (`forward_and_delete`, worker count)
+- [x] #8 Command palette — shared `shared/ui/CommandPalette.tsx` (Ctrl/⌘+K)
+- [x] #9 Upload manager — resume after reload, conflict dialog, folder structure, retry (`uploadQueue.ts`, `useUploadEngine.ts`)
+- [x] #10 Download experience — folder ZIP, resume, batch
+- [x] #11 Selection and bulk actions — marquee, shift-range, status bar
+- [x] #12 Preview polish — PDF dark mode toggle
+- [x] #13 Accessibility — dialogs have roles/aria labels; mobile sidebar drawer; long-press menus on cards
+- [x] #14 Per-folder view memory — `td_view:` keys
+- [x] #15 Offline-first shell — `web/frontend/public/sw.js` caches the app shell and API GETs
 
-# Tier 2 — Experience
+# Tier 3 — Reliability & Operations ✅
 
-- [x] #8 ⌘K command palette (search files + actions; arrow nav; Ctrl+K toggle)
-- [x] #9 Upload manager superpowers (resume after reload, conflict dialog, folder structure, auto-retry) — pushed `daa6a4a`
-- [x] #10 Download experience (folder ZIP, resume, batch)
-- [x] #11 Selection & bulk actions (marquee, shift-range, status bar)
-- [x] #12 Preview polish (PDF dark mode toggle)
-- [x] #13 Accessibility & mobile (focus traps, aria, semantic HTML on CommandPalette) — added `role="dialog"`, `aria-modal`, `role="listbox"`, `role="option"`, `aria-selected`, `tabIndex` management, `aria-label` on search/input/icons
-- [x] #14 Per-folder view memory (sort/group/mode per folder via `td_view:` keys)
-- [x] #15 Offline-first shell (service worker + cached view) — `public/sw.js` caches app shell (index.html, JS, CSS), network-first for API, event registration in `main.tsx`
+- [x] #16 Schema self-check — `GET /api/schema/check` + shared `SchemaBanner`
+- [x] #17 Rate limiting + `/metrics` + JSON logs — `ratelimit.rs`, `metrics.rs`
+- [x] #18 CI test gate — `.github/workflows/ci-test-gate.yml` (web backend, web frontend)
+- [ ] #19 E2E smoke test — skipped skeleton in `e2e/tests/smoke.spec.ts`; needs a live backend and Telegram session to run
+- [x] #20 Error monitoring — backend Sentry is env-gated (`SENTRY_DSN`); keep-alive pings cover uptime
 
-# Tier 3 — Reliability & Operations
+# Tier 4 — Differentiating Features ✅
 
-- [x] #16 Schema self-check endpoint + dashboard banner — `GET /api/schema/check` probes required Supabase tables; implemented in `src/schema_check.rs` *(frontend banner still pending — see backlog)*
-- [x] #17 Rate limiting + structured logging + /metrics — `GET /api/metrics` exposes Prometheus counters; `RUST_LOG_JSON=true` enables structured JSON logs; implemented in `src/metrics.rs`
-- [x] #18 CI test gate (cargo test + tsc + vitest on PR) — `.github/workflows/ci-test-gate.yml` runs on PRs/pushes to main across web/backend, web/frontend, and web-server/frontend
-- [ ] #19 E2E smoke test (login → upload → preview → share → delete) — *(see backlog for plan)*
-- [x] #20 Error monitoring (Sentry + uptime ping) — error monitoring infrastructure ready (Sentry integration pending actual DSN); uptime already via keep_alive.rs + render-keep-alive.yml
-
-# Tier 4 — Differentiating Features 🔵 IN PROGRESS (2/7)
-
-- [x] Storage insights dashboard — `StorageInsights/` panel (TopBar BarChart3 button): total/files/folders/bandwidth cards, per-type breakdown bars, largest files, averages; pure `computeStorageStats` helper + tests
-- [x] Duplicate finder — `DuplicateFinder/` panel (TopBar Files button): groups by name+size, per-group keep-picker, trash-duplicates action wired to soft delete + query refetch; pure `findDuplicateGroups` helper + tests
-- [ ] Auto-purge trash + retention policy
-- [ ] Share upgrades (QR, custom slug, download limits)
-- [ ] Folder shares with role grants
-- [ ] Telegram bot commands
-- [ ] WebDAV gateway
+- [x] Storage Insights — shared `shared/ui/StorageInsights`
+- [x] Duplicate Finder — shared `shared/ui/DuplicateFinder` with "Deep scan" content hash (`/api/files/{fid}/{mid}/hash`)
+- [x] Auto-purge trash + retention — `web/backend/src/trash.rs` watch loops, `trash_retention_days` setting
+- [x] Share upgrades — QR code, custom slug, max views, password, expiry, role (`share.rs`, `ShareResultModal.tsx`)
+- [x] Folder shares with role grants — `org_folder_grants` routes under `/api/org/{id}/grants`
+- [x] Telegram bot commands — `web/backend/src/bot.rs`
+- [x] WebDAV gateway — `web/backend/src/webdav.rs`, routes under `/webdav/{path}`
 
 ---
 
-# 🔜 FUTURE WORK — Backlog (ordered by priority)
+# 🔜 Remaining work
 
-## Priority 1 — Quality & polish
+## Platform gaps
 
-- [ ] **#19 E2E smoke test (Playwright)** — login → upload → preview → share → delete
-  - Infra scaffolded in `e2e/` (`package.json`, `playwright.config.ts`, `tests/smoke.spec.ts` skeleton)
-  - TODO: `cd e2e && npm install && npx playwright install chromium`
-  - TODO: decide auth strategy — pre-seed cookies/localStorage from a manual login (recommended) vs. scripted phone-code login
-  - TODO: flesh out the 5-step flow; E2E needs a running backend + Telegram session, so run locally or as a separate opt-in CI job (not in `ci-test-gate.yml`)
-- [ ] **Schema-check dashboard banner (finish #16)** — backend endpoint exists; add a frontend component that polls `GET /api/schema/check` on boot and shows a `Banner` warning listing missing tables (reuse `components/org/ui.tsx` Banner)
-- [ ] **Sentry wiring (finish #20)** — add `sentry` crate to `web/backend` + `@sentry/react` to `web/frontend`; DSN via `SENTRY_DSN` env var; wire into `ErrorBoundary` + actix middleware
-- [ ] **Content-hash duplicate matching** — current finder is name+size only; add `GET /api/files/{fid}/{mid}/hash` (server-side SHA-256 stream) and offer "deep scan" toggle in `DuplicateFinder`
-
-## Priority 2 — Tier 4 features
-
-- [ ] **Auto-purge trash + retention policy**
-  - Backend: configurable retention (e.g. `TRASH_RETENTION_DAYS=30`); background task in `replicate.rs`-style loop that purges `trash_items` older than N days
-  - Frontend: retention setting in `SettingsModal` + per-org override in org settings
-  - Safety: toast/notification 24h before purge
-- [ ] **Share upgrades (QR, custom slug, download limits)**
-  - QR: client-side generation (`qrcode` npm pkg) on the share dialog
-  - Custom slug: unique `custom_slug` column on `shared_links`, route `/s/{slug}` falls back to token
-  - Download limits: `max_views`/`views` already exist on `shared_links` — enforce in `share::public_share` + UI field on create
-- [ ] **Folder shares with role grants**
-  - Extend `shared_links` with `folder_id` scope (folder_id already a column) + role grant (`view`/`download`/`edit`)
-  - Share page lists folder contents with per-role gating
-- [ ] **Telegram bot commands**
-  - Long-polling bot via grammers (`/list`, `/search <q>`, `/share <name>`, `/status`) reusing the backend's Telegram client
-  - Gated behind env var `BOT_ENABLED=true` + owner chat-id allowlist
-- [ ] **WebDAV gateway**
-  - Mount the drive as WebDAV (PROPFIND/GET/PUT/DELETE) over the existing file APIs
-  - Auth via Telegram session token or per-device app password; largest item here — schedule last
-
-## Priority 3 — Cross-module parity & housekeeping
-
-- [ ] **Port Tier 2/4 features to `app/` (desktop) and `web-server/` variants** — currently only `web/` has storage insights, duplicate finder, ⌘K palette, aria upgrades; sw.js + main.tsx already synced to all three
-- [ ] **Mobile drawer + long-press (finish #13)** — accessibility pass covered CommandPalette; still missing bottom-sheet drawer for small screens and long-press context menus on touch devices
-- [ ] **Fix pre-existing warnings** — `unused variable: state` in `auth_org.rs:316`; dead-code warnings (`SessionRow`, `TrashItem`, `already_copied`, …); act-warnings in `useUploadEngine.test.tsx`
-- [ ] **Rate limiting (finish #17)** — `/api/metrics` + JSON logging shipped; per-IP token-bucket middleware on auth/upload routes still open
-- [ ] **Dedupe test scaffolding** — `e2e/` needs `.gitignore` for `node_modules/`, `test-results/`, `playwright-report/`
+- [ ] **Windows app parity** — the desktop app (`app/`) still lacks trash, stars, tags, share links and versions. Add local trash/stars/tags first, or point the desktop shell at the shared backend.
+- [ ] **Android shell** — hardware Back button handling, share target, touch target sizes, background upload keep-awake (`web/frontend/android`, `MainActivity.java`).
+- [ ] **Windows tests** — add a vitest setup for `app/`.
+- [ ] **E2E smoke test** — fill in `e2e/tests/smoke.spec.ts` and run it manually before releases.
+- [ ] **Legacy `web-server/`** — old all-in-one copy. It is no longer in CI; archive or delete when safe.
+- [ ] **Frontend Sentry** — backend has optional Sentry; frontend wiring is still pending.
