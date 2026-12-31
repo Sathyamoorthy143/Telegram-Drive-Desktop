@@ -44,7 +44,7 @@ jobs:
         working-directory: web/frontend
         run: npm run build
         env:
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
+          VITE_API_URL: ${{ vars.VITE_API_URL || 'https://telegram-drive-web-1dvn.onrender.com' }}
 
       - name: deploy to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3

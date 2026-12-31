@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_URL || '';
+const API_BASE = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? 'https://telegram-drive-web-1dvn.onrender.com' : '');
 
 // Chunked upload session persistence for resume-after-reload.
 import {

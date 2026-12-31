@@ -25,11 +25,11 @@ const REQUIRED_TABLES: &[&str] = &[
     "user_settings",
     "trash_items",
     "file_favorites",
-    "file_starred",
+    "file_recents",
     "file_tags",
     "file_versions",
     "shared_links",
-    "activity_log",
+    "activity_logs",
 ];
 
 #[derive(Serialize)]
@@ -68,7 +68,7 @@ pub async fn check_schema(_state: web::Data<AppState>) -> impl Responder {
     let mut all_ok = true;
 
     for table in REQUIRED_TABLES {
-        let path = format!("{}?select=1&limit=0", table);
+        let path = format!("{}?select=*&limit=0", table);
         match crate::supabase_org::sb_req("GET", &path, None).await {
             Ok(resp) if resp.status().is_success() => {
                 checks.push(TableCheck {
