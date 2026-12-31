@@ -78,7 +78,6 @@ export function AutoSync({ open, onClose, folders, currentFolderId, onPickLocal,
     }
   };
 
-  // Auto loop
   useEffect(() => {
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
     if (open && cfg.auto && token) {
@@ -91,24 +90,28 @@ export function AutoSync({ open, onClose, folders, currentFolderId, onPickLocal,
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
-      <div className="w-full max-w-lg bg-telegram-surface border border-telegram-border rounded-2xl shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-telegram-border">
-          <div className="flex items-center gap-2">
-            <FolderSync className="w-5 h-5 text-telegram-primary" />
-            <h2 className="font-bold text-telegram-text">Auto sync</h2>
+      <div className="w-full max-w-lg max-h-[90vh] flex flex-col bg-telegram-surface border border-telegram-border rounded-2xl shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-telegram-border shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <FolderSync className="w-5 h-5 text-telegram-primary shrink-0" />
+            <h2 className="font-bold text-telegram-text truncate">Auto sync</h2>
           </div>
-          <button type="button" onClick={onClose} className="p-2 rounded-lg hover:bg-telegram-hover text-telegram-subtext focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary/60" title="Close" aria-label="Close Auto Sync"><X className="w-4 h-4" aria-hidden="true" /></button>
+          <button type="button" onClick={onClose} className="p-2 rounded-lg hover:bg-telegram-hover text-telegram-subtext focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary/60 shrink-0" title="Close" aria-label="Close Auto Sync">
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
         </div>
-        <div className="p-5 space-y-4">
-          <div>
+        <div className="p-5 space-y-4 overflow-y-auto min-h-0">
+          <div className="space-y-1">
             <label className="text-xs font-bold text-telegram-subtext uppercase tracking-widest">Local folder</label>
             <div className="flex items-center gap-2 mt-1">
-              <button onClick={pickLocal} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-telegram-hover border border-telegram-border text-sm text-telegram-text">
-                <FolderOpen className="w-4 h-4" /> {cfg.localName || 'Pick folder'}
+              <button onClick={pickLocal} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-telegram-hover border border-telegram-border text-sm text-telegram-text min-w-0">
+                <FolderOpen className="w-4 h-4 shrink-0" />
+                <span className="truncate">{cfg.localName || 'Pick folder'}</span>
               </button>
             </div>
           </div>
-          <div>
+
+          <div className="space-y-1">
             <label className="text-xs font-bold text-telegram-subtext uppercase tracking-widest">Cloud folder</label>
             <select
               value={cfg.cloudFolderId ?? ''}
@@ -121,7 +124,8 @@ export function AutoSync({ open, onClose, folders, currentFolderId, onPickLocal,
               ))}
             </select>
           </div>
-          <div className="flex items-center gap-4">
+
+          <div className="flex flex-wrap items-center gap-4">
             <label className="flex items-center gap-2 text-sm text-telegram-text">
               <input type="checkbox" checked={cfg.auto} onChange={(e) => setCfg((c) => ({ ...c, auto: e.target.checked }))} />
               Auto sync
@@ -136,8 +140,9 @@ export function AutoSync({ open, onClose, folders, currentFolderId, onPickLocal,
               <span>sec</span>
             </div>
           </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
+            <div className="space-y-1">
               <label className="text-xs font-bold text-telegram-subtext uppercase tracking-widest">Conflict</label>
               <select value={cfg.conflictMode || 'skip'} onChange={(e) => setCfg((c) => ({ ...c, conflictMode: e.target.value as any }))} className="mt-1 w-full px-2 py-1.5 rounded bg-telegram-hover border border-telegram-border text-sm text-telegram-text">
                 <option value="skip">Skip existing</option>
@@ -145,19 +150,20 @@ export function AutoSync({ open, onClose, folders, currentFolderId, onPickLocal,
                 <option value="rename">Rename (copy)</option>
               </select>
             </div>
-            <div>
+            <div className="space-y-1">
               <label className="text-xs font-bold text-telegram-subtext uppercase tracking-widest">Extensions</label>
               <input value={cfg.exts || ''} onChange={(e) => setCfg((c) => ({ ...c, exts: e.target.value }))} placeholder=".jpg,.pdf" className="mt-1 w-full px-2 py-1.5 rounded bg-telegram-hover border border-telegram-border text-sm text-telegram-text" />
             </div>
-            <div>
+            <div className="space-y-1">
               <label className="text-xs font-bold text-telegram-subtext uppercase tracking-widest">Min size (MB)</label>
               <input type="number" min={0} value={cfg.minSize || 0} onChange={(e) => setCfg((c) => ({ ...c, minSize: Number(e.target.value) || 0 }))} className="mt-1 w-full px-2 py-1.5 rounded bg-telegram-hover border border-telegram-border text-sm text-telegram-text" />
             </div>
           </div>
-          <div className="flex gap-2">
-                          <button type="button" onClick={syncNow}
-                disabled={syncing || !token}
-                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-telegram-primary text-white text-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary/60"
+
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={syncNow}
+              disabled={syncing || !token}
+              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-telegram-primary text-white text-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary/60"
             >
               {syncing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
               Sync now
@@ -168,10 +174,12 @@ export function AutoSync({ open, onClose, folders, currentFolderId, onPickLocal,
               </button>
             )}
           </div>
+
           {lastSync && <p className="text-xs text-telegram-subtext">Last sync: {lastSync}</p>}
+
           {log.length > 0 && (
-            <div className="max-h-32 overflow-y-auto custom-scrollbar bg-telegram-hover/40 border border-telegram-border rounded-lg p-2 text-xs text-telegram-subtext font-mono">
-              {log.map((l, i) => <div key={i}>{l}</div>)}
+            <div className="max-h-32 overflow-y-auto custom-scrollbar bg-telegram-hover/40 border border-telegram-border rounded-lg p-2 text-xs text-telegram-subtext font-mono break-words">
+              {log.map((l, i) => <div key={i} className="whitespace-pre-wrap break-words">{l}</div>)}
             </div>
           )}
         </div>

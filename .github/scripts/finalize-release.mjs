@@ -45,7 +45,11 @@ async function gh(path, options = {}) {
           ...(options.body ? { 'Content-Type': 'application/json' } : {}),
         },
       });
-      if (res.ok) return res.json();
+      if (res.ok) {
+        if (res.status === 204) return null;
+        const text = await res.text();
+        return text ? JSON.parse(text) : null;
+      }
       const detail = await res.text();
       failure = new Error(`${method} ${path} -> ${res.status}`);
       failure.status = res.status;
@@ -164,10 +168,12 @@ function buildChangelog() {
 try {
   const release = await gh(`/releases/tags/${encodeURIComponent(tag)}`);
   const assets = release.assets || [];
+  const renameMap = {};
 
   for (const asset of assets) {
     const newName = targetName(asset.name);
     if (newName === asset.name) continue;
+    renameMap[asset.name] = newName;
     await gh(`/releases/assets/${asset.id}`, {
       method: 'PATCH',
       body: JSON.stringify({ name: newName }),
@@ -177,6 +183,59 @@ try {
 
   const updated = await gh(`/releases/tags/${encodeURIComponent(tag)}`);
   const finalAssets = updated.assets || [];
+
+  // Keep latest.json's download URLs in sync with the renamed assets so the
+  // in-app updater can actually fetch the new binaries.
+  const latestAsset = finalAssets.find((a) => a.name === 'latest.json');
+  if (latestAsset) {
+    try {
+      const r = await fetch(latestAsset.browser_download_url);
+      if (!r.ok) throw new Error(`fetch latest.json -> ${r.status}`);
+      const json = await r.json();
+      let changed = false;
+      if (json && json.platforms && typeof json.platforms === 'object') {
+        for (const key of Object.keys(json.platforms)) {
+          const p = json.platforms[key];
+          if (!p || typeof p.url !== 'string') continue;
+          try {
+            const u = new URL(p.url);
+            const base = u.pathname.split('/').pop();
+            if (!base) continue;
+            const mapped = targetName(base);
+            const assetExists = finalAssets.some((a) => a.name === mapped);
+            if (mapped !== base && assetExists) {
+              u.pathname = u.pathname.slice(0, u.pathname.length - base.length) + mapped;
+              p.url = u.toString();
+              changed = true;
+            }
+          } catch {}
+        }
+      }
+      if (changed) {
+        // Delete the old asset, then upload the updated one.
+        await gh(`/releases/assets/${latestAsset.id}`, { method: 'DELETE' });
+        const uploadUrl = (updated.upload_url || release.upload_url || '').replace(/\{.*$/, '');
+        const uploadRes = await fetch(`${uploadUrl}?name=latest.json`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': 'telegram-drive-release',
+          },
+          body: JSON.stringify(json, null, 2),
+        });
+        if (!uploadRes.ok) {
+          const detail = await uploadRes.text();
+          throw new Error(`upload latest.json -> ${uploadRes.status}: ${detail}`);
+        }
+        console.log('Updated latest.json download URLs to renamed assets.');
+      }
+    } catch (e) {
+      console.warn(`Could not update latest.json URLs: ${e.message}`);
+    }
+  }
 
   const groups = [
     {
