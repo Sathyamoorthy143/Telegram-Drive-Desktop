@@ -22,7 +22,7 @@ import { PdfViewer } from './dashboard/PdfViewer';
 import { SettingsModal } from './dashboard/SettingsModal';
 import { TransferLogs } from './dashboard/TransferLogs';
 import { PropertiesModal } from './dashboard/PropertiesModal';
-import { StorageInsights } from './StorageInsights';
+import { StorageInsights, StorageOverview } from './StorageInsights';
 import { DuplicateFinder } from './DuplicateFinder';
 import { AutoSync } from './AutoSync';
 import { TrashPanel } from './dashboard/TrashPanel';
@@ -69,6 +69,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     const [showHistory, setShowHistory] = useState(false);
     const [showTrash, setShowTrash] = useState(false);
     const [showInsights, setShowInsights] = useState(false);
+    const [showStorageDashboard, setShowStorageDashboard] = useState(false);
     const [showDuplicates, setShowDuplicates] = useState(false);
     const [showAutoSync, setShowAutoSync] = useState(false);
     const [internalDragFileId, _setInternalDragFileId] = useState<number | null>(null);
@@ -418,6 +419,16 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
         ? "Saved Messages"
         : folders.find(f => f.id === activeFolderId)?.name || "Folder";
 
+    const selectFolder = (id: number | null) => {
+        setShowStorageDashboard(false);
+        setActiveFolderId(id);
+    };
+    const openFolderFromDashboard = (id: number | null) => {
+        setShowStorageDashboard(false);
+        setShowInsights(false);
+        setActiveFolderId(id);
+    };
+
 
     const handleRootDragOver = (e: React.DragEvent) => {
         if (internalDragRef.current) {
@@ -503,7 +514,9 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
             <Sidebar
                 folders={folders}
                 activeFolderId={activeFolderId}
-                setActiveFolderId={setActiveFolderId}
+                setActiveFolderId={selectFolder}
+                onOpenDashboard={() => setShowStorageDashboard(true)}
+                dashboardActive={showStorageDashboard}
                 onDrop={handleDropOnFolder}
                 onDelete={handleFolderDelete}
                 onCreate={handleCreateFolder}
@@ -583,6 +596,12 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                         </h2>
                     </div>
                 )}
+                {showStorageDashboard ? (
+                    <StorageOverview
+                        folders={folders}
+                        onOpenFolder={openFolderFromDashboard}
+                    />
+                ) : (
                 <FileExplorer
                     files={displayedFiles}
                     loading={isLoading || isSearching}
@@ -624,6 +643,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                         }
                     }}
                 />
+                )}
             </main>
 
             {previewFile && (
@@ -652,7 +672,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 onCancelAll={cancelDownloads}
             />
         {showInsights && (
-            <StorageInsights folderId={activeFolderId} folderName={undefined} onClose={() => setShowInsights(false)} />
+            <StorageInsights folderId={activeFolderId} folderName={undefined} folders={folders} onOpenFolder={openFolderFromDashboard} onClose={() => setShowInsights(false)} />
         )}
         {showDuplicates && (
             <DuplicateFinder folderId={activeFolderId} onClose={() => setShowDuplicates(false)} onTrashChanged={() => {}} />

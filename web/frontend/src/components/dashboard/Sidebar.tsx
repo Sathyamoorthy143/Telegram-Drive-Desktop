@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { HardDrive, Folder, Plus, RefreshCw, LogOut, Settings, ChevronRight, ChevronDown, Edit2, Scissors, Copy, Trash2, Info, Clipboard, Star, Clock, History, Building2, Users, Activity } from 'lucide-react';
+import { HardDrive, Folder, Plus, RefreshCw, LogOut, Settings, ChevronRight, ChevronDown, Edit2, Scissors, Copy, Trash2, Info, Clipboard, Star, Clock, History, Building2, Users, Activity, LayoutDashboard } from 'lucide-react';
 import { SidebarItem } from './SidebarItem';
 import { BandwidthWidget } from './BandwidthWidget';
 import { ResizeHandle } from './ResizeHandle';
@@ -34,6 +34,9 @@ interface SidebarProps {
     stats?: { count: number; fileCount: number; folderCount: number; bytes: number; byType?: Record<string, number> } | null;
     onActivityLog: () => void;
     onAllVersions: () => void;
+    /** Opens the full storage dashboard page. */
+    onOpenDashboard?: () => void;
+    dashboardActive?: boolean;
     /** Prefetch a folder's file list (hover-to-load). */
     onPrefetchFolder?: (id: number | null) => void;
     orgHeader?: { name: string; detail: string };
@@ -208,7 +211,7 @@ function formatBytesShort(n: number): string {
 export function Sidebar({
     folders, activeFolderId, setActiveFolderId, onDrop, onDelete, onRename, onCut, onCopy, onPaste, canPaste, onProperties, onCreate,
     isSyncing, isConnected, onSync, onRefresh, onLogout, onSwitchOrganization, onSettings, bandwidth, userInfo, stats, onActivityLog, onAllVersions, onPrefetchFolder,
-    orgHeader, adminViews, activeAdminView, onSelectAdminView
+    orgHeader, adminViews, activeAdminView, onSelectAdminView, onOpenDashboard, dashboardActive = false,
 }: SidebarProps) {
     const [showNewFolderInput, setShowNewFolderInput] = useState(false);
     const [newFolderName, setNewFolderName] = useState("");
@@ -277,10 +280,21 @@ export function Sidebar({
             </div>
 
             <nav className="flex-1 px-2 py-4 space-y-1 overflow-y-auto min-h-0 custom-scrollbar">
+                {onOpenDashboard && (
+                    <SidebarItem
+                        icon={LayoutDashboard}
+                        label="Storage Dashboard"
+                        active={dashboardActive}
+                        onClick={onOpenDashboard}
+                        onDrop={(e: React.DragEvent) => e.preventDefault()}
+                        onContextMenu={(e) => e.preventDefault()}
+                        folderId={null}
+                    />
+                )}
                 <SidebarItem
                     icon={HardDrive}
                     label="Saved Messages"
-                    active={activeFolderId === null}
+                    active={activeFolderId === null && !dashboardActive}
                     onClick={() => setActiveFolderId(null)}
                     onDrop={(e: React.DragEvent) => onDrop(e, null)}
                     onContextMenu={handleRootContextMenu}

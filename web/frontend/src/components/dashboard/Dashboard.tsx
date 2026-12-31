@@ -39,7 +39,7 @@ import { SettingsModal } from './SettingsModal';
 import { TransferLogs } from './TransferLogs';
 import { PropertiesModal } from './PropertiesModal';
 import { AllVersionsModal } from './AllVersionsModal';
-import { StorageInsights } from './StorageInsights';
+import { StorageInsights, StorageOverview } from './StorageInsights';
 import { DuplicateFinder } from './DuplicateFinder';
 import { AutoSync } from './AutoSync';
 import { pushNotification } from '@shared/ui/notifications';
@@ -140,8 +140,18 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
             return;
         }
         setOrgAdminView(null);
+        setShowStorageDashboard(false);
         setActiveFolderId(id);
     }, [orgMode]);
+    const openStorageDashboard = useCallback(() => {
+        setOrgAdminView(null);
+        setShowStorageDashboard(true);
+    }, []);
+    const openFolderFromDashboard = useCallback((id: number | null) => {
+        setShowStorageDashboard(false);
+        setShowInsights(false);
+        setActiveFolderId(id);
+    }, []);
     // Master activity log has no org backend (org activity lives in the admin
     // Activity panel) and TransferLogs crashes on its sync throw — guard here.
     const openActivityLog = useCallback((open: boolean) => {
@@ -155,6 +165,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     const { alerts, newCount: alertCount, clearNewCount, expired: alertsExpired } = useOrgAlerts(orgId);
     const [showAlerts, setShowAlerts] = useState(false);
     const [showInsights, setShowInsights] = useState(false);
+    const [showStorageDashboard, setShowStorageDashboard] = useState(false);
     const [showDuplicates, setShowDuplicates] = useState(false);
     const [showAutoSync, setShowAutoSync] = useState(false);
     const [shareUrl, setShareUrl] = useState<string | null>(null);
@@ -1485,7 +1496,8 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
 </button>
 <div className={`fixed inset-y-0 left-0 z-50 transform transition-transform md:static md:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
 <Sidebar
-        folders={folders} activeFolderId={activeFolderId} setActiveFolderId={selectDriveView} stats={folderStats}
+        folders={folders} activeFolderId={showStorageDashboard ? null : activeFolderId} setActiveFolderId={selectDriveView} stats={folderStats}
+        onOpenDashboard={openStorageDashboard} dashboardActive={showStorageDashboard}
         onPrefetchFolder={prefetchFolder}
         onDrop={handleDropOnFolder} onDelete={handleFolderDelete} onCreate={handleCreateFolder}
         onRename={(id, name) => handleRename(id, name, true)}
@@ -1576,6 +1588,8 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                     <StorageInsights
                         folderId={activeFolderId}
                         folderName={currentFolderName}
+                        folders={folders}
+                        onOpenFolder={openFolderFromDashboard}
                         onClose={() => setShowInsights(false)}
                     />
                 )}
@@ -1607,6 +1621,11 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                         {orgAdminView === 'activity' && <OrgActivityPanel orgId={orgMode.org.id} />}
                         {orgAdminView === 'settings' && <OrgSettingsPanel orgId={orgMode.org.id} role={orgMode.session?.role || 'owner'} />}
                     </div>
+                ) : showStorageDashboard ? (
+                    <StorageOverview
+                        folders={folders}
+                        onOpenFolder={openFolderFromDashboard}
+                    />
                 ) : isTrash ? (
                     <div className="flex-1 p-4 overflow-auto">
                         <div className="flex items-center justify-between mb-4">
