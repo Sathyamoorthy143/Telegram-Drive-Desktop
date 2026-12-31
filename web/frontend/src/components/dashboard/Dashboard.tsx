@@ -42,7 +42,6 @@ import { AllVersionsModal } from './AllVersionsModal';
 import { StorageInsights } from './StorageInsights';
 import { DuplicateFinder } from './DuplicateFinder';
 import { AutoSync } from './AutoSync';
-import { NotificationCenter } from './NotificationCenter';
 import { pushNotification } from '@shared/ui/notifications';
 import { ShareResultModal } from './ShareResultModal';
 import { LockScreen } from '../LockScreen';
@@ -1457,12 +1456,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     />
 </div>
 
-            {/* Floating buttons */}
-            <button onClick={() => openActivityLog(true)} className="fixed bottom-6 left-72 z-40 p-3 bg-telegram-surface border border-telegram-border rounded-full shadow-lg hover:bg-telegram-hover text-telegram-secondary transition-all hover:scale-110 group" title="Activity Log">
-                <History className="w-5 h-5 group-hover:rotate-12 transition-transform" />
-            </button>
-
-            <main className="flex-1 flex flex-col" onClick={(e) => { if (e.target === e.currentTarget) setSelectedIds([]); }}>
+            <main className="flex-1 flex flex-col min-w-0" onClick={(e) => { if (e.target === e.currentTarget) setSelectedIds([]); }}>
                 <TopBar
                     selectedIds={selectedIds} onShowMoveModal={() => setShowMoveModal(true)}
                     onBulkDownload={handleBulkDownload} onBulkDelete={handleBulkDelete}
@@ -1493,6 +1487,9 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                     alertCount={alertCount}
                     onOpenInsights={() => setShowInsights(true)}
                     onOpenDuplicates={() => setShowDuplicates(true)}
+                    onOpenHistory={() => openActivityLog(true)}
+                    onOpenAutoSync={() => setShowAutoSync(true)}
+                    autoSyncActive={showAutoSync}
                     onOpenAlerts={orgId ? () => {
                         setShowAlerts(v => !v);
                         clearNewCount();
@@ -1528,10 +1525,6 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                     />
                 )}
                 {shareUrl && <ShareResultModal url={shareUrl} onClose={() => setShareUrl(null)} />}
-                <div className="fixed bottom-6 right-6 z-40 flex items-center gap-2">
-                    <NotificationCenter />
-                    <button onClick={() => setShowAutoSync(true)} className="px-2 py-1 text-xs font-bold rounded-full bg-telegram-surface border border-telegram-border shadow" title="Auto Sync">AS</button>
-                </div>
                 {showDuplicates && (
                     <DuplicateFinder
                         folderId={activeFolderId}

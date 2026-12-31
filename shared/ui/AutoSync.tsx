@@ -97,7 +97,7 @@ export function AutoSync({ open, onClose, folders, currentFolderId, onPickLocal,
             <FolderSync className="w-5 h-5 text-telegram-primary" />
             <h2 className="font-bold text-telegram-text">Auto sync</h2>
           </div>
-          <button onClick={onClose} className="p-2 rounded-lg hover:bg-telegram-hover text-telegram-subtext"><X className="w-4 h-4" /></button>
+          <button type="button" onClick={onClose} className="p-2 rounded-lg hover:bg-telegram-hover text-telegram-subtext focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary/60" title="Close" aria-label="Close Auto Sync"><X className="w-4 h-4" aria-hidden="true" /></button>
         </div>
         <div className="p-5 space-y-4">
           <div>
@@ -155,10 +155,9 @@ export function AutoSync({ open, onClose, folders, currentFolderId, onPickLocal,
             </div>
           </div>
           <div className="flex gap-2">
-            <button
-              onClick={syncNow}
-              disabled={syncing || !token}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-telegram-primary text-white text-sm disabled:opacity-50"
+                          <button type="button" onClick={syncNow}
+                disabled={syncing || !token}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-telegram-primary text-white text-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary/60"
             >
               {syncing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
               Sync now

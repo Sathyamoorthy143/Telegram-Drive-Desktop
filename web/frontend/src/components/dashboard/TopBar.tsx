@@ -2,10 +2,11 @@ import { HardDrive, Sun, Moon, ChevronDown,
     FolderInput, PanelRightClose, PanelRightOpen, FilePlus,
     FolderPlus, ArrowUpDown, Check, List, Grid2X2, Search,
     Clipboard, Scissors, Copy, Camera, Star, Tag, Pencil, ListTree,
-    Lock, Unlock, Bell, BarChart3, Files
+    Lock, Unlock, Bell
 } from 'lucide-react';
 import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { HeaderActions, headerIconButton } from '@shared/ui/HeaderActions';
 import { useTheme } from '../../context/ThemeContext';
 import { useLock } from '../../context/LockContext';
 import { TierBadge } from './TierBadge';
@@ -43,6 +44,9 @@ interface TopBarProps {
     onOpenAlerts?: () => void;
     onOpenInsights?: () => void;
     onOpenDuplicates?: () => void;
+    onOpenHistory?: () => void;
+    onOpenAutoSync?: () => void;
+    autoSyncActive?: boolean;
 }
 
 export function TopBar({
@@ -51,6 +55,7 @@ export function TopBar({
     viewSettings, onUpdateViewSettings, searchTerm, onSearchChange, searchFilters, onSearchFiltersChange,
     onToggleLock, isLocked, hasPin,
     alertCount = 0, onOpenAlerts, onOpenInsights, onOpenDuplicates,
+    onOpenHistory, onOpenAutoSync, autoSyncActive,
 }: TopBarProps) {
     const { theme, toggleTheme } = useTheme();
     const [activeDropdown, setActiveDropdown] = useState<'new' | 'sort' | 'view' | null>(null);
@@ -282,7 +287,7 @@ export function TopBar({
                 </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
                 <div className="relative group flex items-center">
                     <Search className="w-4 h-4 absolute left-3 text-telegram-subtext group-focus-within:text-telegram-primary transition-colors" />
                     <input
@@ -318,57 +323,57 @@ export function TopBar({
                 <div className="w-px h-6 bg-telegram-border mx-1"></div>
 
                 <button
+                    type="button"
                     onClick={() => onUpdateViewSettings({ showPreviewPane: !viewSettings.showPreviewPane })}
-                    className={`btn-interactive p-2 rounded-md transition-colors ${viewSettings.showPreviewPane ? 'bg-telegram-primary/20 text-telegram-primary' : 'hover:bg-telegram-hover text-telegram-subtext'}`}
+                    className={`${headerIconButton} ${viewSettings.showPreviewPane ? 'bg-telegram-primary/20 text-telegram-primary' : ''}`}
                     title="Toggle Preview Pane"
+                    aria-label="Toggle preview pane"
+                    aria-pressed={viewSettings.showPreviewPane}
                 >
-                    {viewSettings.showPreviewPane ? <PanelRightClose className="w-5 h-5" /> : <PanelRightOpen className="w-5 h-5" />}
+                    {viewSettings.showPreviewPane ? <PanelRightClose className="h-5 w-5" aria-hidden="true" /> : <PanelRightOpen className="h-5 w-5" aria-hidden="true" />}
                 </button>
 
-                {onOpenInsights && (
-                    <button
-                        onClick={onOpenInsights}
-                        className="btn-interactive p-2 hover:bg-telegram-hover rounded-md text-telegram-subtext transition"
-                        title="Storage insights"
-                        aria-label="Open storage insights"
-                    >
-                        <BarChart3 className="w-5 h-5" />
-                    </button>
-                )}
-
-                {onOpenDuplicates && (
-                    <button
-                        onClick={onOpenDuplicates}
-                        className="btn-interactive p-2 hover:bg-telegram-hover rounded-md text-telegram-subtext transition"
-                        title="Find duplicates"
-                        aria-label="Find duplicate files"
-                    >
-                        <Files className="w-5 h-5" />
-                    </button>
-                )}
-
-                <button onClick={toggleTheme} className="btn-interactive p-2 hover:bg-telegram-hover rounded-md text-telegram-subtext transition">
-                    {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+                <button
+                    type="button"
+                    onClick={toggleTheme}
+                    className={headerIconButton}
+                    title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                    aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                >
+                    {theme === 'dark' ? <Sun className="h-5 w-5" aria-hidden="true" /> : <Moon className="h-5 w-5" aria-hidden="true" />}
                 </button>
+
+                <HeaderActions
+                    onOpenInsights={onOpenInsights}
+                    onOpenDuplicates={onOpenDuplicates}
+                    onOpenAutoSync={onOpenAutoSync}
+                    onOpenHistory={onOpenHistory}
+                    historyLabel="Recent activity"
+                    autoSyncActive={autoSyncActive}
+                />
 
                 {onToggleLock && (
                 <button
+                    type="button"
                     onClick={onToggleLock}
-                    className={`btn-interactive p-2 rounded-md transition-colors ${isLocked ? 'bg-red-500/20 text-red-400' : hasPin ? 'bg-green-500/20 text-green-400 hover:bg-green-500/30' : 'bg-telegram-hover/50 text-telegram-subtext hover:bg-telegram-hover'}`}
+                    className={`${headerIconButton} ${isLocked ? 'bg-red-500/20 text-red-400' : hasPin ? 'bg-green-500/20 text-green-400 hover:bg-green-500/30' : 'bg-telegram-hover/50'}`}
                     title={isLocked ? 'Unlock' : hasPin ? 'Lock Dashboard' : 'Lock not enabled - click to configure'}
+                    aria-label={isLocked ? 'Unlock dashboard' : hasPin ? 'Lock dashboard' : 'Set up dashboard lock'}
                 >
-                    {isLocked ? <Lock className="w-5 h-5" /> : hasPin ? <Lock className="w-5 h-5" /> : <Unlock className="w-5 h-5" />}
+                    {isLocked ? <Lock className="h-5 w-5" aria-hidden="true" /> : hasPin ? <Lock className="h-5 w-5" aria-hidden="true" /> : <Unlock className="h-5 w-5" aria-hidden="true" />}
                 </button>
                 )}
 
                 <TierBadge />
                 {onOpenAlerts && (
                     <button
+                        type="button"
                         onClick={onOpenAlerts}
-                        className={`relative p-2 rounded-md transition ${alertCount > 0 ? 'bg-telegram-primary/20 text-telegram-primary hover:bg-telegram-primary/30' : 'hover:bg-telegram-hover text-telegram-subtext'}`}
+                        className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary/60 ${alertCount > 0 ? 'bg-telegram-primary/20 text-telegram-primary hover:bg-telegram-primary/30' : 'hover:bg-telegram-hover text-telegram-subtext'}`}
                         title={alertCount > 0 ? `${alertCount} new alert${alertCount > 1 ? 's' : ''}` : 'Org alerts'}
+                        aria-label={alertCount > 0 ? `${alertCount} new org alerts` : 'Org alerts'}
                     >
-                        <Bell className="w-5 h-5" />
+                        <Bell className="h-5 w-5" aria-hidden="true" />
                         {alertCount > 0 && (
                             <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
                                 {alertCount > 9 ? '9+' : alertCount}

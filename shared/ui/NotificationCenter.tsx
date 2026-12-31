@@ -27,12 +27,15 @@ export function NotificationCenter({ className }: NotificationCenterProps) {
   return (
     <div className="relative">
       <button
+        type="button"
         onClick={toggle}
-        className={className || 'p-2 rounded-lg hover:bg-telegram-hover text-telegram-subtext relative'}
+        className={className || 'inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-telegram-hover text-telegram-subtext relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary/60 transition-colors'}
         title="Notifications"
         aria-label="Notifications"
+        aria-haspopup="menu"
+        aria-expanded={open}
       >
-        <Bell className="w-4 h-4" />
+        <Bell className="w-4 h-4" aria-hidden="true" />
         {unread > 0 && (
           <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
             {unread > 9 ? '9+' : unread}
@@ -43,22 +46,22 @@ export function NotificationCenter({ className }: NotificationCenterProps) {
         <>
           <div className="fixed inset-0 z-[190]" onClick={() => setOpen(false)} />
           <div className="absolute right-0 top-full mt-2 w-80 max-h-96 overflow-y-auto custom-scrollbar bg-telegram-surface border border-telegram-border rounded-xl shadow-2xl z-[200]">
-            <div className="flex items-center justify-between px-3 py-2 border-b border-telegram-border">
+            <div className="flex items-center justify-between px-3 py-2.5 border-b border-telegram-border">
               <span className="text-sm font-semibold text-telegram-text">Notifications</span>
               <div className="flex items-center gap-1">
-                <button onClick={() => { markAllRead(); setItems(getNotifications()); }} className="p-1 rounded hover:bg-telegram-hover text-telegram-subtext" title="Mark all read">
-                  <CheckCheck className="w-3.5 h-3.5" />
+                <button type="button" onClick={() => { markAllRead(); setItems(getNotifications()); }} className="p-1.5 rounded-lg hover:bg-telegram-hover text-telegram-subtext focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary/60" title="Mark all read" aria-label="Mark all notifications as read">
+                  <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
-                <button onClick={() => { clearNotifications(); setItems([]); }} className="p-1 rounded hover:bg-telegram-hover text-telegram-subtext" title="Clear">
-                  <Trash2 className="w-3.5 h-3.5" />
+                <button type="button" onClick={() => { clearNotifications(); setItems([]); }} className="p-1.5 rounded-lg hover:bg-telegram-hover text-telegram-subtext focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary/60" title="Clear" aria-label="Clear all notifications">
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
-                <button onClick={() => setOpen(false)} className="p-1 rounded hover:bg-telegram-hover text-telegram-subtext">
-                  <X className="w-3.5 h-3.5" />
+                <button type="button" onClick={() => setOpen(false)} className="p-1.5 rounded-lg hover:bg-telegram-hover text-telegram-subtext focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-telegram-primary/60" title="Close" aria-label="Close notifications">
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </div>
             </div>
             {items.length === 0 ? (
-              <p className="px-3 py-6 text-sm text-telegram-muted text-center">No notifications yet.</p>
+              <p className="px-3 py-6 text-sm text-telegram-subtext text-center">No notifications yet.</p>
             ) : (
               <ul className="py-1">
                 {items.map((n) => (
@@ -72,7 +75,7 @@ export function NotificationCenter({ className }: NotificationCenterProps) {
                       <div className="min-w-0 flex-1">
                         <p className="text-sm text-telegram-text font-medium truncate">{n.title}</p>
                         {n.body && <p className="text-xs text-telegram-subtext truncate">{n.body}</p>}
-                        <p className="text-[10px] text-telegram-muted mt-0.5">{new Date(n.ts).toLocaleTimeString()}</p>
+                        <p className="text-[10px] text-telegram-subtext/70 mt-0.5">{new Date(n.ts).toLocaleTimeString()}</p>
                       </div>
                     </div>
                   </li>

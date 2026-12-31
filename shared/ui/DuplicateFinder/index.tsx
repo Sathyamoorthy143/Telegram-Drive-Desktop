@@ -167,7 +167,7 @@ export function DuplicateFinder({ folderId, onClose, onTrashChanged, api }: Dupl
 
         <div className="p-5 space-y-4">
           {loading && (
-            <div className="flex items-center justify-center py-12 gap-2 text-telegram-muted">
+            <div className="flex items-center justify-center py-12 gap-2 text-telegram-subtext">
               <RefreshCw className="w-5 h-5 animate-spin" />
               <span className="text-sm">Scanning folder…</span>
             </div>
@@ -221,7 +221,7 @@ export function DuplicateFinder({ folderId, onClose, onTrashChanged, api }: Dupl
                       />
                       <span className="flex-1 truncate text-telegram-text">{f.name}</span>
                       <span className="text-telegram-subtext shrink-0">{formatBytes(f.size || 0)}</span>
-                      <span className={`text-[10px] shrink-0 ${keep === i ? 'text-green-400 font-bold' : 'text-telegram-muted'}`}>
+                      <span className={`text-[10px] shrink-0 ${keep === i ? 'text-green-400 font-bold' : 'text-telegram-subtext'}`}>
                         {keep === i ? 'KEEP' : 'duplicate'}
                       </span>
                     </label>

@@ -43,3 +43,7 @@ raw/
 
 # Local planning notes (agent working files, not project docs)
 .kilo/
+
+# Local agent skills (tools, not app code)
+.agents/
+skills-lock.json

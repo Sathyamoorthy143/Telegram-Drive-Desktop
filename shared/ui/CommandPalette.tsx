@@ -159,7 +159,7 @@ export function CommandPalette({
                             value={query}
                             onChange={(e) => { setQuery(e.target.value); setIndex(0); }}
                             placeholder="Search files, folders, actions…"
-                            className="flex-1 bg-transparent outline-none text-telegram-text placeholder-telegram-muted text-sm"
+                            className="flex-1 bg-transparent outline-none text-telegram-text placeholder:text-telegram-subtext text-sm"
                             aria-label="Search files, folders, and actions"
                         />
                         <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-telegram-hover text-telegram-subtext border border-telegram-border" aria-label="Press Escape to close">ESC</kbd>
@@ -168,7 +168,7 @@ export function CommandPalette({
                 {/* Results */}
                 <div ref={listRef} className="max-h-[55vh] overflow-y-auto custom-scrollbar py-1.5">
                     {rows.length === 0 && (
-                        <p className="px-4 py-6 text-sm text-telegram-muted text-center">No matches for “{query}”.</p>
+                        <p className="px-4 py-6 text-sm text-telegram-subtext text-center">No matches for “{query}”.</p>
                     )}
                     {rows.map((row, i) => {
                         const selected = i === index;
@@ -189,7 +189,7 @@ export function CommandPalette({
                                 >
                                     <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                                     <span className="flex-1">{row.label}</span>
-                                    {selected && <CornerDownLeft className="w-3.5 h-3.5 text-telegram-muted" aria-hidden="true" />}
+                                    {selected && <CornerDownLeft className="w-3.5 h-3.5 text-telegram-subtext" aria-hidden="true" />}
                                 </div>
                             );
                         }
@@ -208,7 +208,7 @@ export function CommandPalette({
                                 >
                                     <FolderIcon className="w-4 h-4 text-telegram-primary shrink-0" aria-hidden="true" />
                                     <span className="flex-1 truncate">{row.name}</span>
-                                    <span className="text-[10px] uppercase tracking-widest text-telegram-muted" aria-label="folder">folder</span>
+                                    <span className="text-[10px] uppercase tracking-widest text-telegram-subtext" aria-label="folder">folder</span>
                                 </div>
                             );
                         }
@@ -226,14 +226,14 @@ export function CommandPalette({
                             >
                                 <FileTypeIcon filename={row.file.name} size="sm" aria-hidden="true" />
                                 <span className="flex-1 truncate">{row.file.name}</span>
-                                <span className="text-[10px] uppercase tracking-widest text-telegram-muted" aria-label="file">file</span>
+                                <span className="text-[10px] uppercase tracking-widest text-telegram-subtext" aria-label="file">file</span>
                             </div>
                         );
                     })}
                 </div>
 
                 {/* Footer hints */}
-                <div className="flex items-center gap-4 px-4 py-2 border-t border-telegram-border text-[10px] text-telegram-muted">
+                <div className="flex items-center gap-4 px-4 py-2 border-t border-telegram-border text-[10px] text-telegram-subtext">
                     <span className="flex items-center gap-1"><kbd className="px-1 rounded bg-telegram-hover border border-telegram-border">↑↓</kbd> navigate</span>
                     <span className="flex items-center gap-1"><kbd className="px-1 rounded bg-telegram-hover border border-telegram-border">↵</kbd> run</span>
                     <span className="ml-auto flex items-center gap-1"><CommandIcon className="w-3 h-3" />K to toggle</span>

@@ -112,7 +112,7 @@ export function StorageInsights({ folderId, folderName, onClose, api }: StorageI
 
         <div className="p-5 space-y-6">
           {loading && (
-            <div className="flex items-center justify-center py-12 gap-2 text-telegram-muted">
+            <div className="flex items-center justify-center py-12 gap-2 text-telegram-subtext">
               <RefreshCw className="w-5 h-5 animate-spin" />
               <span className="text-sm">Scanning folder…</span>
             </div>
@@ -160,7 +160,7 @@ export function StorageInsights({ folderId, folderName, onClose, api }: StorageI
                       ↑ {formatBytes(bandwidth.up_bytes)}<br />↓ {formatBytes(bandwidth.down_bytes)}
                     </p>
                   ) : (
-                    <p className="text-xs text-telegram-muted pt-1">—</p>
+                    <p className="text-xs text-telegram-subtext pt-1">—</p>
                   )}
                 </div>
               </div>
@@ -168,7 +168,7 @@ export function StorageInsights({ folderId, folderName, onClose, api }: StorageI
               <div>
                 <h3 className="text-sm font-semibold text-telegram-text mb-3">By type</h3>
                 {sorted.length === 0 ? (
-                  <p className="text-sm text-telegram-muted py-4 text-center">No files in this view yet.</p>
+                  <p className="text-sm text-telegram-subtext py-4 text-center">No files in this view yet.</p>
                 ) : (
                   <div className="space-y-2">
                     {sorted.map(([cat, d]: [string, any]) => (

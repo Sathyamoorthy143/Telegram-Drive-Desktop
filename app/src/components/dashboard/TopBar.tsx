@@ -2,11 +2,12 @@ import {
     HardDrive, Sun, Moon, ChevronDown,
     SlidersHorizontal, PanelRightClose, PanelRightOpen, FilePlus,
     FolderPlus, ArrowUpDown, Check, List, Grid2X2, Search,
-    Clipboard, Scissors, Copy
+    Clipboard, Scissors, Copy, Trash2
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useTheme } from '../../context/ThemeContext';
+import { HeaderActions, headerIconButton } from '@shared/ui/HeaderActions';
 import { ViewSettings, SortField, GroupBy } from '../../types';
 
 interface TopBarProps {
@@ -25,12 +26,18 @@ interface TopBarProps {
     onUpdateViewSettings: (settings: Partial<ViewSettings>) => void;
     searchTerm: string;
     onSearchChange: (term: string) => void;
+    onOpenInsights?: () => void;
+    onOpenDuplicates?: () => void;
+    onOpenAutoSync?: () => void;
+    onOpenHistory?: () => void;
+    autoSyncActive?: boolean;
 }
 
 export function TopBar({
     selectedIds, onShowMoveModal, onBulkDownload, onBulkDelete,
     onManualUpload, onFolderUpload, onCreateFolder, onPaste, onCut, onCopy, canPaste,
-    viewSettings, onUpdateViewSettings, searchTerm, onSearchChange
+    viewSettings, onUpdateViewSettings, searchTerm, onSearchChange,
+    onOpenInsights, onOpenDuplicates, onOpenAutoSync, onOpenHistory, autoSyncActive
 }: TopBarProps) {
     const { theme, toggleTheme } = useTheme();
     const [activeDropdown, setActiveDropdown] = useState<'new' | 'sort' | 'view' | null>(null);
@@ -77,8 +84,8 @@ export function TopBar({
     const showActions = canPaste || selectedIds.length > 0;
 
     return (
-        <header className="h-12 border-b border-telegram-border flex items-center px-4 justify-between bg-telegram-surface/95 backdrop-blur-md sticky top-0 z-30 select-none" onClick={closeMenus}>
-            <div className="flex items-center gap-1 overflow-hidden">
+        <header className="h-12 border-b border-telegram-border flex items-center px-4 justify-between gap-2 glass-strong sticky top-0 z-30 select-none" onClick={closeMenus}>
+            <div className="flex items-center gap-1 overflow-hidden min-w-0">
                 {/* New Menu */}
                 <div className="shrink-0">
                     <button
@@ -133,7 +140,7 @@ export function TopBar({
                                 <span>Move</span>
                             </button>
                             <button onClick={onBulkDelete} className="flex items-center gap-1.5 px-2.5 py-1.5 hover:bg-telegram-hover rounded-md text-red-400 transition text-sm" title="Delete Selected">
-                                <Check className="w-4 h-4 rotate-45" />
+                                <Trash2 className="w-4 h-4" />
                                 <span>Delete</span>
                             </button>
                         </>
@@ -216,13 +223,15 @@ export function TopBar({
                 </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
                 <div className="relative group flex items-center">
-                    <Search className="w-4 h-4 absolute left-3 text-telegram-subtext group-focus-within:text-telegram-primary transition-colors" />
+                    <Search className="w-4 h-4 absolute left-3 text-telegram-subtext group-focus-within:text-telegram-primary transition-colors" aria-hidden="true" />
                     <input
-                        type="text"
-                        placeholder="Search current folder..."
-                        className="bg-telegram-hover/50 border border-telegram-border rounded-full pl-9 pr-4 py-1.5 text-sm text-telegram-text placeholder:text-telegram-subtext focus:outline-none focus:border-telegram-primary/50 focus:bg-telegram-surface transition-all w-48 focus:w-64"
+                        type="search"
+                        name="folder-search"
+                        aria-label="Search current folder"
+                        placeholder="Search current folder…"
+                        className="bg-telegram-hover/50 border border-telegram-border rounded-full pl-9 pr-4 py-1.5 text-sm text-telegram-text placeholder:text-telegram-subtext focus:outline-none focus:border-telegram-primary/60 focus:bg-telegram-surface focus:ring-2 focus:ring-telegram-primary/20 transition-all w-44 focus:w-64"
                         value={searchTerm}
                         onChange={(e) => onSearchChange(e.target.value)}
                     />
@@ -231,16 +240,34 @@ export function TopBar({
                 <div className="w-px h-6 bg-telegram-border mx-1"></div>
 
                 <button
+                    type="button"
                     onClick={() => onUpdateViewSettings({ showPreviewPane: !viewSettings.showPreviewPane })}
-                    className={`p-2 rounded-md transition-colors ${viewSettings.showPreviewPane ? 'bg-telegram-primary/20 text-telegram-primary' : 'hover:bg-telegram-hover text-telegram-subtext'}`}
+                    className={`${headerIconButton} ${viewSettings.showPreviewPane ? 'bg-telegram-primary/20 text-telegram-primary' : ''}`}
                     title="Toggle Preview Pane"
+                    aria-label="Toggle preview pane"
+                    aria-pressed={viewSettings.showPreviewPane}
                 >
-                    {viewSettings.showPreviewPane ? <PanelRightClose className="w-5 h-5" /> : <PanelRightOpen className="w-5 h-5" />}
+                    {viewSettings.showPreviewPane ? <PanelRightClose className="h-5 w-5" aria-hidden="true" /> : <PanelRightOpen className="h-5 w-5" aria-hidden="true" />}
                 </button>
 
-                <button onClick={toggleTheme} className="p-2 hover:bg-telegram-hover rounded-md text-telegram-subtext transition">
-                    {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+                <button
+                    type="button"
+                    onClick={toggleTheme}
+                    className={headerIconButton}
+                    title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                    aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                >
+                    {theme === 'dark' ? <Sun className="h-5 w-5" aria-hidden="true" /> : <Moon className="h-5 w-5" aria-hidden="true" />}
                 </button>
+
+                <HeaderActions
+                    onOpenInsights={onOpenInsights}
+                    onOpenDuplicates={onOpenDuplicates}
+                    onOpenAutoSync={onOpenAutoSync}
+                    onOpenHistory={onOpenHistory}
+                    historyLabel="Recent transfers"
+                    autoSyncActive={autoSyncActive}
+                />
             </div>
         </header>
     );

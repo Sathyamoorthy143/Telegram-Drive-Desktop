@@ -9,7 +9,6 @@ import { formatBytes, isMediaFile, isPdfFile } from '../utils';
 
 // Components
 import { Sidebar } from './dashboard/Sidebar';
-import { History } from 'lucide-react';
 import { TopBar } from './dashboard/TopBar';
 import { FileExplorer } from './dashboard/FileExplorer';
 import { UploadQueue } from './dashboard/UploadQueue';
@@ -26,7 +25,6 @@ import { PropertiesModal } from './dashboard/PropertiesModal';
 import { StorageInsights } from './StorageInsights';
 import { DuplicateFinder } from './DuplicateFinder';
 import { AutoSync } from './AutoSync';
-import { NotificationCenter } from './NotificationCenter';
 
 // Hooks
 import { useTelegramConnection } from '../hooks/useTelegramConnection';
@@ -481,42 +479,7 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                 bandwidth={bandwidth || null}
             />
             
-            {/* Top-right notification center + auto sync */}
-            <div className="fixed bottom-6 right-6 z-40 flex items-center gap-2">
-                <NotificationCenter />
-                <button
-                    onClick={() => setShowAutoSync(true)}
-                    className="p-2 bg-telegram-surface border border-telegram-border rounded-full shadow-lg hover:bg-telegram-hover text-telegram-secondary transition-all hover:scale-110 group"
-                    title="Auto Sync"
-                >
-                    <span className="text-xs font-bold">AS</span>
-                </button>
-            </div>
-
-            {/* Floating History Toggle Button */}
-            <button 
-                onClick={() => setShowHistory(true)}
-                className="fixed bottom-6 left-72 z-40 p-3 bg-telegram-surface border border-telegram-border rounded-full shadow-lg hover:bg-telegram-hover text-telegram-secondary transition-all hover:scale-110 group"
-                title="Transfer History"
-            >
-                <History className="w-5 h-5 group-hover:rotate-12 transition-transform" />
-            </button>
-            <button
-                onClick={() => setShowInsights(true)}
-                className="fixed bottom-6 left-[320px] z-40 p-3 bg-telegram-surface border border-telegram-border rounded-full shadow-lg hover:bg-telegram-hover text-telegram-secondary transition-all hover:scale-110 group"
-                title="Storage Insights"
-            >
-                <span className="text-xs font-bold">SI</span>
-            </button>
-            <button
-                onClick={() => setShowDuplicates(true)}
-                className="fixed bottom-6 left-[368px] z-40 p-3 bg-telegram-surface border border-telegram-border rounded-full shadow-lg hover:bg-telegram-hover text-telegram-secondary transition-all hover:scale-110 group"
-                title="Duplicate Finder"
-            >
-                <span className="text-xs font-bold">DF</span>
-            </button>
-
-            <main className="flex-1 flex flex-col" onClick={(e) => { if (e.target === e.currentTarget) setSelectedIds([]); }}>
+            <main className="flex-1 flex flex-col min-w-0" onClick={(e) => { if (e.target === e.currentTarget) setSelectedIds([]); }}>
                 <TopBar
                     selectedIds={selectedIds}
                     onShowMoveModal={() => setShowMoveModal(true)}
@@ -536,6 +499,11 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     onUpdateViewSettings={onUpdateViewSettings}
                     searchTerm={searchTerm}
                     onSearchChange={setSearchTerm}
+                    onOpenInsights={() => setShowInsights(true)}
+                    onOpenDuplicates={() => setShowDuplicates(true)}
+                    onOpenAutoSync={() => setShowAutoSync(true)}
+                    onOpenHistory={() => setShowHistory(true)}
+                    autoSyncActive={showAutoSync}
                 />
                 {searchTerm.length > 2 && (
                     <div className="px-6 pt-4 pb-0">
