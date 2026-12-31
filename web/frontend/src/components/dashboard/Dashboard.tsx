@@ -1490,6 +1490,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                     onOpenHistory={() => openActivityLog(true)}
                     onOpenAutoSync={() => setShowAutoSync(true)}
                     autoSyncActive={showAutoSync}
+                    onSubmitSuggestion={(input) => api.submitSuggestion(input).then(() => undefined)}
                     onOpenAlerts={orgId ? () => {
                         setShowAlerts(v => !v);
                         clearNewCount();

@@ -504,6 +504,9 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
                     onOpenAutoSync={() => setShowAutoSync(true)}
                     onOpenHistory={() => setShowHistory(true)}
                     autoSyncActive={showAutoSync}
+                    onSubmitSuggestion={(input) => invoke<void>('cmd_submit_suggestion', {
+                        payload: { message: input.message, contact: input.contact ?? '' },
+                    })}
                 />
                 {searchTerm.length > 2 && (
                     <div className="px-6 pt-4 pb-0">

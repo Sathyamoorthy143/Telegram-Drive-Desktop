@@ -8,6 +8,7 @@ import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { HeaderActions, headerIconButton } from '@shared/ui/HeaderActions';
+import type { SuggestionInput } from '@shared/ui/SuggestionButton';
 import { ViewSettings, SortField, GroupBy } from '../../types';
 
 interface TopBarProps {
@@ -31,13 +32,14 @@ interface TopBarProps {
     onOpenAutoSync?: () => void;
     onOpenHistory?: () => void;
     autoSyncActive?: boolean;
+    onSubmitSuggestion?: (input: SuggestionInput) => Promise<void>;
 }
 
 export function TopBar({
     selectedIds, onShowMoveModal, onBulkDownload, onBulkDelete,
     onManualUpload, onFolderUpload, onCreateFolder, onPaste, onCut, onCopy, canPaste,
     viewSettings, onUpdateViewSettings, searchTerm, onSearchChange,
-    onOpenInsights, onOpenDuplicates, onOpenAutoSync, onOpenHistory, autoSyncActive
+    onOpenInsights, onOpenDuplicates, onOpenAutoSync, onOpenHistory, autoSyncActive, onSubmitSuggestion
 }: TopBarProps) {
     const { theme, toggleTheme } = useTheme();
     const [activeDropdown, setActiveDropdown] = useState<'new' | 'sort' | 'view' | null>(null);
@@ -265,6 +267,7 @@ export function TopBar({
                     onOpenDuplicates={onOpenDuplicates}
                     onOpenAutoSync={onOpenAutoSync}
                     onOpenHistory={onOpenHistory}
+                    onSubmitSuggestion={onSubmitSuggestion}
                     historyLabel="Recent transfers"
                     autoSyncActive={autoSyncActive}
                 />

@@ -1,11 +1,14 @@
 import { BarChart3, Files, FolderSync, History } from 'lucide-react';
 import { NotificationCenter } from './NotificationCenter';
+import { SuggestionButton, type SuggestionInput } from './SuggestionButton';
 
 export interface HeaderActionsProps {
   onOpenInsights?: () => void;
   onOpenDuplicates?: () => void;
   onOpenAutoSync?: () => void;
   onOpenHistory?: () => void;
+  /** Sends a user suggestion. Shows the suggestion button when set. */
+  onSubmitSuggestion?: (input: SuggestionInput) => Promise<void>;
   /** Tooltip for the history button. */
   historyLabel?: string;
   /** Highlights Auto Sync while it is open. */
@@ -25,11 +28,12 @@ export function HeaderActions({
   onOpenDuplicates,
   onOpenAutoSync,
   onOpenHistory,
+  onSubmitSuggestion,
   historyLabel = 'Recent activity',
   autoSyncActive = false,
   className = '',
 }: HeaderActionsProps) {
-  const hasAny = onOpenInsights || onOpenDuplicates || onOpenAutoSync || onOpenHistory;
+  const hasAny = onOpenInsights || onOpenDuplicates || onOpenAutoSync || onOpenHistory || onSubmitSuggestion;
   if (!hasAny) return null;
 
   return (
@@ -80,6 +84,9 @@ export function HeaderActions({
         >
           <History className="h-4 w-4" aria-hidden="true" />
         </button>
+      )}
+      {onSubmitSuggestion && (
+        <SuggestionButton onSubmit={onSubmitSuggestion} className={headerIconButton} />
       )}
       <NotificationCenter className={`${headerIconButton} relative`} />
     </div>

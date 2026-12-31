@@ -34,6 +34,7 @@ pub mod utils;
 pub mod network;
 pub mod streaming;
 pub mod settings;
+pub mod suggestion;
 
 pub use auth::*;
 pub use fs::*;
@@ -42,3 +43,4 @@ pub use utils::*;
 pub use network::*;
 pub use streaming::*;
 pub use settings::*;
+pub use suggestion::*;

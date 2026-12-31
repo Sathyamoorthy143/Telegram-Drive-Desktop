@@ -116,6 +116,7 @@ pub fn run() {
             commands::cmd_get_folder_properties,
             get_settings,
             save_settings,
+            commands::cmd_submit_suggestion,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

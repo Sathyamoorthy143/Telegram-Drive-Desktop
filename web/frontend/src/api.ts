@@ -872,6 +872,23 @@ export const uploadFileWithProgress = (file: File, folder_id?: number, options?:
 
 // ---- Multi-org platform ----
 
+export interface SuggestionInput {
+  message: string;
+  contact?: string;
+}
+
+/** Send a user suggestion to the team (public endpoint, saved in Supabase). */
+export const submitSuggestion = (input: SuggestionInput) =>
+  api<{ ok: boolean }>('POST', '/api/suggestions', {
+    message: input.message,
+    contact: input.contact ?? '',
+    platform: devicePlatform(),
+    app_version: 'web',
+    context: (() => {
+      try { return getOrgSlug() || getOrgId() || window.location.pathname || ''; } catch { return ''; }
+    })(),
+  });
+
 export const getSchemaCheck = () =>
   api<{ supabase_configured: boolean; tables: { table: string; exists: boolean; error?: string }[]; healthy: boolean }>('GET', '/api/schema/check');
 

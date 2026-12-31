@@ -7,6 +7,7 @@ import { HardDrive, Sun, Moon, ChevronDown,
 import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { HeaderActions, headerIconButton } from '@shared/ui/HeaderActions';
+import type { SuggestionInput } from '@shared/ui/SuggestionButton';
 import { useTheme } from '../../context/ThemeContext';
 import { useLock } from '../../context/LockContext';
 import { TierBadge } from './TierBadge';
@@ -47,6 +48,7 @@ interface TopBarProps {
     onOpenHistory?: () => void;
     onOpenAutoSync?: () => void;
     autoSyncActive?: boolean;
+    onSubmitSuggestion?: (input: SuggestionInput) => Promise<void>;
 }
 
 export function TopBar({
@@ -55,7 +57,7 @@ export function TopBar({
     viewSettings, onUpdateViewSettings, searchTerm, onSearchChange, searchFilters, onSearchFiltersChange,
     onToggleLock, isLocked, hasPin,
     alertCount = 0, onOpenAlerts, onOpenInsights, onOpenDuplicates,
-    onOpenHistory, onOpenAutoSync, autoSyncActive,
+    onOpenHistory, onOpenAutoSync, autoSyncActive, onSubmitSuggestion,
 }: TopBarProps) {
     const { theme, toggleTheme } = useTheme();
     const [activeDropdown, setActiveDropdown] = useState<'new' | 'sort' | 'view' | null>(null);
@@ -348,6 +350,7 @@ export function TopBar({
                     onOpenDuplicates={onOpenDuplicates}
                     onOpenAutoSync={onOpenAutoSync}
                     onOpenHistory={onOpenHistory}
+                    onSubmitSuggestion={onSubmitSuggestion}
                     historyLabel="Recent activity"
                     autoSyncActive={autoSyncActive}
                 />

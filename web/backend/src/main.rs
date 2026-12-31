@@ -14,6 +14,7 @@ mod meta;
 mod metrics;
 mod ratelimit;
 mod schema_check;
+mod suggestions;
 mod sessions;
 
 
@@ -242,6 +243,7 @@ async fn main() -> std::io::Result<()> {
             .route("/webdav/{path:.*}", web::method(actix_web::http::Method::from_bytes(b"PROPFIND").unwrap()).to(webdav::propfind))
             .route("/webdav/{path:.*}", web::method(actix_web::http::Method::from_bytes(b"MKCOL").unwrap()).to(webdav::mkcol))
             .route("/api/schema/check", web::get().to(schema_check::check_schema))
+            .route("/api/suggestions", web::post().to(suggestions::submit_suggestion))
             .route("/api/metrics", web::get().to(metrics::metrics_handler))
             .service(
                 web::scope("/api")

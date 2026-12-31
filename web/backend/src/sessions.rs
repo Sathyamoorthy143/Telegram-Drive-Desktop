@@ -615,6 +615,7 @@ pub fn is_public_api_path(path: &str) -> bool {
         "/api/health"
             | "/api/version"
             | "/api/schema/check"
+            | "/api/suggestions"
             | "/api/metrics"
             | "/api/connect"
             | "/api/check-connection"
