@@ -190,5 +190,36 @@ jobs:
           name: Telegram Drive v${{ steps.release.outputs.version }}
           target_commitish: ${{ github.sha }}
           files: web/frontend/android/app/build/outputs/apk/release/app-release.apk
-          generate_release_notes: true
           fail_on_unmatched_files: true
+
+  finalize:
+    needs: [publish-tauri, android]
+    if: always()
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: resolve version
+        id: release
+        shell: bash
+        run: |
+          BASE=$(node -p "const v=require('./app/package.json').version.split('.'); v[0]+'.'+v[1]")
+          PATCH=$(node -p "require('./app/package.json').version.split('.')[2]")
+          VERSION="${BASE}.$((PATCH + ${{ github.run_number }}))"
+          echo "Generated app version: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Group release assets by platform
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: node .github/scripts/finalize-release.mjs
