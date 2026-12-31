@@ -33,20 +33,34 @@ const headers = {
 };
 
 async function gh(path, options = {}) {
-  const res = await fetch(`${api}${path}`, {
-    ...options,
-    headers: {
-      ...headers,
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    },
-  });
-  if (!res.ok) {
-    const err = new Error(`${options.method || 'GET'} ${path} -> ${res.status}`);
-    err.status = res.status;
-    err.detail = await res.text();
-    throw err;
+  const method = options.method || 'GET';
+  const maxAttempts = 5;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let failure;
+    try {
+      const res = await fetch(`${api}${path}`, {
+        ...options,
+        headers: {
+          ...headers,
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        },
+      });
+      if (res.ok) return res.json();
+      const detail = await res.text();
+      failure = new Error(`${method} ${path} -> ${res.status}`);
+      failure.status = res.status;
+      failure.detail = detail;
+    } catch (e) {
+      failure = e;
+    }
+    // GitHub sometimes returns 5xx or 429 for one call under load.
+    // Retry with backoff; rename and release-body updates are safe to repeat.
+    const transient = failure?.status === undefined || failure.status >= 500 || failure.status === 429;
+    if (!transient || attempt === maxAttempts) throw failure;
+    const wait = Math.min(1000 * 2 ** (attempt - 1), 8000);
+    console.warn(`${method} ${path} failed (${failure.status ?? failure.message}); retry ${attempt}/${maxAttempts - 1} in ${wait}ms`);
+    await new Promise((resolve) => setTimeout(resolve, wait));
   }
-  return res.json();
 }
 
 /** Map a raw build asset name to a clear, platform-labelled name. */
