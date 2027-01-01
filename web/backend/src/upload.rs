@@ -169,6 +169,7 @@ pub async fn upload_file(
         Ok(u) => u,
         Err(e) => return e,
     };
+    let ev_state = state.clone();
     let (resp, _msg_id) = deliver_to_telegram(
         state,
         up.tmp_path.clone(),
@@ -183,6 +184,18 @@ pub async fn upload_file(
 
     // Cleanup temp file (staged bytes vanish with `_tmp_dir` on return).
     let _ = fs::remove_file(&up.tmp_path).await;
+    if resp.status().is_success() {
+        crate::events::publish(
+            &ev_state,
+            "file.uploaded",
+            Some(crate::sessions::MASTER_SCOPE),
+            serde_json::json!({
+                "name": up.file_name,
+                "folder_id": up.folder_id,
+                "size": up.total_size,
+            }),
+        );
+    }
     resp
 }
 

@@ -5,6 +5,7 @@ import { getStorageStatus, provisionStorage, backfillStorage, formatBackfillResu
 import { getAccountTier, tierUploadLabel, type AccountTier } from '../../tier';
 import { toast } from 'sonner';
 import { useLock } from '../../context/LockContext';
+import { DevicesPanel } from './DevicesPanel';
 import { AppSettings } from '../../types';
 
 interface SettingsModalProps {
@@ -282,6 +283,15 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                             </button>
                         </div>
                     </div>
+
+                    {/* Device sessions (multi-device unification): master
+                        scope only — hidden entirely under an org context. */}
+                    {!api.getOrgContext() && (
+                        <>
+                            <div className="h-px bg-telegram-border" />
+                            <DevicesPanel />
+                        </>
+                    )}
                 </div>
 
                 {/* Footer */}

@@ -971,6 +971,18 @@ pub async fn post_activity_hdl(
         ip, ua,
     )
     .await;
+    // Push the alert to every signed-in device of this org (SSE) so the
+    // 30s poller is only a fallback, not the primary path.
+    crate::events::publish(
+        &state,
+        "org.alert",
+        Some(&org_id),
+        serde_json::json!({
+            "action": body.action.clone(),
+            "target_type": body.target_type.clone(),
+            "target_id": body.target_id.clone(),
+        }),
+    );
     HttpResponse::Ok().json(true)
 }
 

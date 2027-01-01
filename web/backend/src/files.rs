@@ -105,7 +105,15 @@ pub async fn delete_file(
         Err(e) => return HttpResponse::InternalServerError().body(e),
     };
     match client.delete_messages(peer, &[req.message_id]).await {
-        Ok(_) => HttpResponse::Ok().json(true),
+        Ok(_) => {
+            crate::events::publish(
+                &state,
+                "file.deleted",
+                Some(crate::sessions::MASTER_SCOPE),
+                serde_json::json!({ "message_id": req.message_id, "folder_id": req.folder_id }),
+            );
+            HttpResponse::Ok().json(true)
+        }
         Err(e) => HttpResponse::InternalServerError().body(e.to_string()),
     }
 }

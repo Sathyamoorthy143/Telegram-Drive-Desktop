@@ -81,11 +81,25 @@ pub async fn soft_delete(state: web::Data<AppState>, req: web::Json<crate::model
         // Supabase unavailable (e.g. missing trash_items table): honor the
         // delete intent with a hard delete instead of silently keeping the file.
         match client.delete_messages(peer, &[req.message_id]).await {
-            Ok(_) => HttpResponse::Ok().json(true),
+            Ok(_) => {
+                crate::events::publish(
+                    &state,
+                    "file.deleted",
+                    Some(crate::sessions::MASTER_SCOPE),
+                    serde_json::json!({ "message_id": req.message_id, "folder_id": req.folder_id }),
+                );
+                HttpResponse::Ok().json(true)
+            }
             Err(e) => HttpResponse::InternalServerError().body(format!("Delete failed: {}", e)),
         }
     } else {
         // do NOT delete from Telegram yet - soft delete
+        crate::events::publish(
+            &state,
+            "file.deleted",
+            Some(crate::sessions::MASTER_SCOPE),
+            serde_json::json!({ "message_id": req.message_id, "folder_id": req.folder_id, "trashed": true }),
+        );
         HttpResponse::Ok().json(true)
     }
 }
@@ -117,6 +131,12 @@ pub async fn restore(state: web::Data<AppState>, req: web::Json<RestoreRequest>)
         return HttpResponse::Unauthorized().body("Not authenticated");
     }
     let _ = supabase_req("DELETE", &format!("trash_items?message_id=eq.{}&folder_id={}", req.message_id, req.folder_id.map(|v| format!("eq.{}", v)).unwrap_or("is.null".into())), None).await;
+    crate::events::publish(
+        &state,
+        "file.restored",
+        Some(crate::sessions::MASTER_SCOPE),
+        serde_json::json!({ "message_id": req.message_id, "folder_id": req.folder_id }),
+    );
     HttpResponse::Ok().json(true)
 }
 

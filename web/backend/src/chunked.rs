@@ -699,7 +699,17 @@ pub async fn complete_upload_global(
     state: web::Data<AppState>,
     req: web::Json<CompleteRequest>,
 ) -> HttpResponse {
-    complete_upload(state, req, None, None).await
+    let ev_state = state.clone();
+    let resp = complete_upload(state, req, None, None).await;
+    if resp.status().is_success() {
+        crate::events::publish(
+            &ev_state,
+            "file.uploaded",
+            Some(crate::sessions::MASTER_SCOPE),
+            serde_json::json!({}),
+        );
+    }
+    resp
 }
 
 /// `POST /api/org/{id}/files/upload/complete` — editor+. Delivers to
@@ -721,7 +731,17 @@ pub async fn org_complete_upload(
                 }
             }
             let (org_main, org_backup) = crate::storage::org_channel_ids(&org_id).await;
-            complete_upload(state, body, org_main, org_backup).await
+            let ev_state = state.clone();
+            let resp = complete_upload(state, body, org_main, org_backup).await;
+            if resp.status().is_success() {
+                crate::events::publish(
+                    &ev_state,
+                    "file.uploaded",
+                    Some(&org_id),
+                    serde_json::json!({}),
+                );
+            }
+            resp
         }
         Err(e) => e,
     }

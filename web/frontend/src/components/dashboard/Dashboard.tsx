@@ -8,6 +8,7 @@ import { TelegramFile, BandwidthStats, FileClipboard, ViewSettings, FolderMetada
 import { formatBytes } from '../../utils';
 import * as api from '../../api';
 import { useOrgAlerts } from '../../hooks/useOrgAlerts';
+import { useEventStream } from '../../hooks/useEventStream';
 
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
@@ -46,6 +47,7 @@ import { DuplicateFinder } from './DuplicateFinder';
 import { AutoSync } from './AutoSync';
 import { pushNotification } from '@shared/ui/notifications';
 import { setUploadKeepAwake } from '../../lib/wakeLock';
+import { saveFolderListing, loadFolderListing, migrateLocalStorageListings } from '../../lib/offline/db';
 import { ShareResultModal } from './ShareResultModal';
 import { LockScreen } from '../LockScreen';
 import { OrgMembersPanel } from '../org/OrgMembersPanel';
@@ -114,7 +116,9 @@ async function fetchFolderFiles(folderId: number | null): Promise<any[]> {
     // (multi-MB synchronous localStorage writes jank every fetch).
     try {
         if (mapped.length <= 500) localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), files: mapped }));
-        else localStorage.removeItem(cacheKey);
+        else localStorage.removeItem(cacheKey)
+        // Tier-2 offline snapshot: async IDB write, never blocks the fetch.
+        void saveFolderListing(folderId, mapped);;
     } catch {}
     return mapped;
 }
@@ -124,6 +128,9 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     orgMode?: { org: { id: string; name: string; subdomain: string }; session: { username: string; role: string; member_id: string } | null };
 }) {
     const queryClient = useQueryClient();
+    // Realtime sync: one SSE stream per dashboard; events invalidate the
+    // relevant query caches (see useEventStream). No-op under vitest.
+    useEventStream();
     const showAdmin = !orgMode || !orgMode.session || ['admin', 'owner'].includes(orgMode.session.role);
     const [orgAdminView, setOrgAdminView] = useState<null | 'members' | 'activity' | 'settings'>(null);
     // Task 4: org-backend gap surfacing. Master-only api endpoints throw
@@ -393,6 +400,10 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     // Load user info
     useEffect(() => { api.getUserInfo().then(setUserInfo).catch(() => {}); }, []);
 
+    // One-time import of legacy localStorage folder snapshots into the
+    // IndexedDB offline cache (best-effort; localStorage stays tier-1).
+    useEffect(() => { void migrateLocalStorageListings(); }, []);
+
     // 24h pre-purge toast: warn about trashed files about to be auto-purged.
     useEffect(() => {
         let cancelled = false;
@@ -445,6 +456,15 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                     const raw = localStorage.getItem(cacheKey);
                     if (raw) {
                         const { files } = JSON.parse(raw);
+                        setIsOffline(true);
+                        return files;
+                    }
+                } catch {}
+                // Tier-2 fallback: IndexedDB snapshot. Stale rows are served
+                // on purpose — offline, an old listing beats an error screen.
+                try {
+                    const files = await loadFolderListing(activeFolderId);
+                    if (files !== null) {
                         setIsOffline(true);
                         return files;
                     }

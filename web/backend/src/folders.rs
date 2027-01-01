@@ -115,6 +115,12 @@ pub async fn create_folder(
         Ok(tl::enums::Updates::Updates(u)) => match u.chats.into_iter().next() {
             Some(tl::enums::Chat::Channel(c)) => {
                 let id = c.id;
+                crate::events::publish(
+                    &state,
+                    "folder.updated",
+                    Some(crate::sessions::MASTER_SCOPE),
+                    serde_json::json!({ "op": "create", "folder_id": id, "name": req.name.clone(), "parent_id": req.parent_id }),
+                );
                 HttpResponse::Ok().json(FolderMetadata {
                     id,
                     name: req.name.clone(),
@@ -159,7 +165,15 @@ pub async fn rename_folder(
         })
         .await
     {
-        Ok(_) => HttpResponse::Ok().json(true),
+        Ok(_) => {
+            crate::events::publish(
+                &state,
+                "folder.updated",
+                Some(crate::sessions::MASTER_SCOPE),
+                serde_json::json!({ "op": "rename", "folder_id": fid, "name": req.new_name.clone() }),
+            );
+            HttpResponse::Ok().json(true)
+        }
         Err(e) => HttpResponse::InternalServerError().body(map_error(e)),
     }
 }
@@ -192,7 +206,15 @@ pub async fn delete_folder(
         })
         .await
     {
-        Ok(_) => HttpResponse::Ok().json(true),
+        Ok(_) => {
+            crate::events::publish(
+                &state,
+                "folder.updated",
+                Some(crate::sessions::MASTER_SCOPE),
+                serde_json::json!({ "op": "delete", "folder_id": req.folder_id }),
+            );
+            HttpResponse::Ok().json(true)
+        }
         Err(e) => HttpResponse::InternalServerError().body(e.to_string()),
     }
 }

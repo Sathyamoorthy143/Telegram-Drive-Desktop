@@ -320,6 +320,12 @@ pub async fn org_soft_delete(
         None, None,
     )
     .await;
+    crate::events::publish(
+        &state,
+        "file.deleted",
+        Some(&org_id),
+        serde_json::json!({ "message_id": body.message_id, "folder_id": body.folder_id }),
+    );
     HttpResponse::Ok().json(true)
 }
 
@@ -487,6 +493,12 @@ pub async fn org_create_folder(
                     serde_json::json!({ "name": clean }), None, None,
                 )
                 .await;
+                crate::events::publish(
+                    &state,
+                    "folder.updated",
+                    Some(&org_id),
+                    serde_json::json!({ "op": "create", "folder_id": c.id, "name": clean, "parent_id": body.parent_id }),
+                );
                 HttpResponse::Ok().json(crate::models::FolderMetadata {
                     id: c.id,
                     name: clean.to_string(),
@@ -554,6 +566,7 @@ pub async fn org_upload_file(
         up.file_name
     );
 
+    let ev_state = state.clone();
     let (resp, _msg_id) = deliver_to_telegram(
         state,
         up.tmp_path.clone(),
@@ -565,6 +578,14 @@ pub async fn org_upload_file(
         None,
     )
     .await;
+    if resp.status().is_success() {
+        crate::events::publish(
+            &ev_state,
+            "file.uploaded",
+            Some(&org_id),
+            serde_json::json!({ "name": up.file_name, "folder_id": up.folder_id, "size": up.total_size }),
+        );
+    }
 
     let _ = fs::remove_file(&up.tmp_path).await;
     resp
