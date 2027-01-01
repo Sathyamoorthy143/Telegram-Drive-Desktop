@@ -667,8 +667,13 @@ pub async fn device_auth_middleware(
     }
 
     // Clone what we need for the DB lookup before consuming the request.
-    let http_req = req.request().clone();
-    match identity_from_request(&http_req).await {
+    // Drop the clone before calling next so the request's Rc has a single
+    // owner (otherwise match_info_mut panics on the cloned Rc).
+    let token_state = {
+        let http_req = req.request().clone();
+        identity_from_request(&http_req).await
+    };
+    match token_state {
         TokenState::Valid(sess) => {
             req.extensions_mut().insert(sess);
             next.call(req).await
