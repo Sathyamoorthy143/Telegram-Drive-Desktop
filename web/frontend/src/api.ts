@@ -325,17 +325,20 @@ export const deleteFile = (message_id: number, folder_id?: number) => {
 };
 
 export const moveFiles = (message_ids: number[], folder_ids: number[], source_folder_id?: number, target_folder_id?: number) => {
-  requireNoOrgContext('Move');
+  const orgId = getOrgContext();
+  if (orgId) return api<boolean>('POST', `/api/org/${orgId}/files/move`, { message_ids, folder_ids, source_folder_id, target_folder_id });
   return api<boolean>('POST', '/api/files/move', { message_ids, folder_ids, source_folder_id, target_folder_id });
 };
 
 export const copyFiles = (message_ids: number[], folder_ids: number[], source_folder_id?: number, target_folder_id?: number) => {
-  requireNoOrgContext('Copy');
+  const orgId = getOrgContext();
+  if (orgId) return api<boolean>('POST', `/api/org/${orgId}/files/copy`, { message_ids, folder_ids, source_folder_id, target_folder_id });
   return api<boolean>('POST', '/api/files/copy', { message_ids, folder_ids, source_folder_id, target_folder_id });
 };
 
 export const searchFiles = (query: string) => {
-  requireNoOrgContext('Search');
+  const orgId = getOrgContext();
+  if (orgId) return api<any[]>('GET', `/api/org/${orgId}/files/search?query=${encodeURIComponent(query)}`);
   return api<any[]>('GET', `/api/files/search?query=${encodeURIComponent(query)}`);
 };
 
@@ -360,7 +363,8 @@ export const createFolder = (name: string, parent_id?: number) => {
 };
 
 export const renameFolder = (id: number, new_name: string) => {
-  requireNoOrgContext('Rename folder');
+  const orgId = getOrgContext();
+  if (orgId) return api<boolean>('PUT', `/api/org/${orgId}/folders/${id}/rename`, { new_name });
   return api<boolean>('PUT', `/api/folders/${id}/rename`, { new_name });
 };
 
@@ -536,8 +540,10 @@ export const touchRecent = (message_id: number, folder_id: number, name?: string
 };
 
 export const searchFilesAdvanced = (query: string, filters?: any) => {
-  requireNoOrgContext('Search');
-  return api<any[]>('GET', `/api/files/search?query=${encodeURIComponent(query)}${filters ? '&' + new URLSearchParams(filters).toString() : ''}`);
+  const orgId = getOrgContext();
+  const qs = `?query=${encodeURIComponent(query)}${filters ? '&' + new URLSearchParams(filters).toString() : ''}`;
+  if (orgId) return api<any[]>('GET', `/api/org/${orgId}/files/search${qs}`);
+  return api<any[]>('GET', `/api/files/search${qs}`);
 };
 
 export const uploadFileResumable = (file: File, folder_id?: number, options?: {

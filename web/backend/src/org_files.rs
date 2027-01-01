@@ -590,3 +590,310 @@ pub async fn org_upload_file(
     let _ = fs::remove_file(&up.tmp_path).await;
     resp
 }
+
+// ---- Move / copy / search / rename (org parity with files.rs + folders.rs) ----
+
+/// Tenant-isolation check: does this channel belong to the org? True for the
+/// org MAIN/backup channels or a folder channel whose `about` carries the
+/// `[telegram-drive-folder]` marker plus this org's `org_id:` line.
+///
+/// Fails CLOSED: an unresolvable peer or a failed GetFullChannel denies the
+/// operation. SearchGlobal/forward operate on the shared Telegram account, so
+/// without this check a member could move files into (or read from) another
+/// org's drive or the personal drive.
+async fn org_channel_owned(
+    state: &web::Data<AppState>,
+    org_id: &str,
+    client: &grammers_client::Client,
+    channel_id: i64,
+) -> bool {
+    let (main, backup) = storage::org_channel_ids(org_id).await;
+    if Some(channel_id) == main || Some(channel_id) == backup {
+        return true;
+    }
+    let peer = match crate::utils::resolve_peer(client, Some(channel_id), &state.peer_cache).await {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    let Peer::Channel(c) = peer else { return false; };
+    let raw = &c.raw;
+    let input = grammers_tl_types::enums::InputChannel::Channel(grammers_tl_types::types::InputChannel {
+        channel_id: raw.id,
+        access_hash: raw.access_hash.unwrap_or(0),
+    });
+    match client
+        .invoke(&grammers_tl_types::functions::channels::GetFullChannel { channel: input })
+        .await
+    {
+        Ok(grammers_tl_types::enums::messages::ChatFull::Full(full)) => {
+            if let grammers_tl_types::enums::ChatFull::ChannelFull(cf) = full.full_chat {
+                cf.about.contains("[telegram-drive-folder]")
+                    && cf.about.lines().any(|l| l.trim() == storage::org_folder_line(org_id))
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+/// `POST /api/org/{id}/files/move` — editor+ with write grants on both ends.
+/// Mirrors `files::move_files` (forward-then-delete) with org channel scoping.
+pub async fn org_move_files(
+    state: web::Data<AppState>,
+    req: HttpRequest,
+    path: web::Path<String>,
+    body: web::Json<crate::models::MoveFilesRequest>,
+) -> impl Responder {
+    let org_id = path.into_inner();
+    let sess = match require_org_role(&state, &req, &org_id, "editor").await {
+        Ok(s) => s,
+        Err(e) => return e,
+    };
+    if let Err(e) = crate::auth_org::check_folder_access(&state, &org_id, &sess, body.source_folder_id, "write").await {
+        return e;
+    }
+    if let Err(e) = crate::auth_org::check_folder_access(&state, &org_id, &sess, body.target_folder_id, "write").await {
+        return e;
+    }
+    let org_main = match org_main_or_400(&state, &org_id).await {
+        Ok(id) => id,
+        Err(e) => return e,
+    };
+    let client = match get_client(&state).await {
+        Ok(c) => c,
+        Err(e) => return HttpResponse::Unauthorized().body(e),
+    };
+    let src_id = body.source_folder_id.unwrap_or(org_main);
+    let tgt_id = body.target_folder_id.unwrap_or(org_main);
+    if !body.message_ids.is_empty() && src_id != tgt_id {
+        if !org_channel_owned(&state, &org_id, &client, src_id).await {
+            return HttpResponse::Forbidden().body("Source folder does not belong to this organization");
+        }
+        if !org_channel_owned(&state, &org_id, &client, tgt_id).await {
+            return HttpResponse::Forbidden().body("Target folder does not belong to this organization");
+        }
+        let src = match resolve_peer_ref(&client, Some(src_id), &state.peer_cache).await {
+            Ok(p) => p,
+            Err(e) => return HttpResponse::InternalServerError().body(e),
+        };
+        let tgt = match resolve_peer_ref(&client, Some(tgt_id), &state.peer_cache).await {
+            Ok(p) => p,
+            Err(e) => return HttpResponse::InternalServerError().body(e),
+        };
+        if let Err(e) = crate::files::forward_and_delete(&client, src, tgt, &body.message_ids).await {
+            return HttpResponse::InternalServerError().body(e);
+        }
+    }
+    let uid = crate::auth_org::db_user_id(&sess);
+    supabase_org::audit_best_effort(
+        &org_id, uid, "file.move", "folder", &tgt_id.to_string(),
+        serde_json::json!({ "count": body.message_ids.len(), "from": src_id, "to": tgt_id }),
+        None, None,
+    )
+    .await;
+    crate::events::publish(
+        &state,
+        "file.moved",
+        Some(&org_id),
+        serde_json::json!({
+            "count": body.message_ids.len(),
+            "source_folder_id": src_id,
+            "target_folder_id": tgt_id,
+        }),
+    );
+    HttpResponse::Ok().json(true)
+}
+
+/// `POST /api/org/{id}/files/copy` — editor+ with a write grant on the
+/// target. Mirrors `files::copy_files` (forward only, source untouched).
+pub async fn org_copy_files(
+    state: web::Data<AppState>,
+    req: HttpRequest,
+    path: web::Path<String>,
+    body: web::Json<crate::models::CopyFilesRequest>,
+) -> impl Responder {
+    let org_id = path.into_inner();
+    let sess = match require_org_role(&state, &req, &org_id, "editor").await {
+        Ok(s) => s,
+        Err(e) => return e,
+    };
+    if let Err(e) = crate::auth_org::check_folder_access(&state, &org_id, &sess, body.target_folder_id, "write").await {
+        return e;
+    }
+    let org_main = match org_main_or_400(&state, &org_id).await {
+        Ok(id) => id,
+        Err(e) => return e,
+    };
+    let client = match get_client(&state).await {
+        Ok(c) => c,
+        Err(e) => return HttpResponse::Unauthorized().body(e),
+    };
+    let src_id = body.source_folder_id.unwrap_or(org_main);
+    let tgt_id = body.target_folder_id.unwrap_or(org_main);
+    if !body.message_ids.is_empty() && src_id != tgt_id {
+        if !org_channel_owned(&state, &org_id, &client, src_id).await {
+            return HttpResponse::Forbidden().body("Source folder does not belong to this organization");
+        }
+        if !org_channel_owned(&state, &org_id, &client, tgt_id).await {
+            return HttpResponse::Forbidden().body("Target folder does not belong to this organization");
+        }
+        let src = match resolve_peer_ref(&client, Some(src_id), &state.peer_cache).await {
+            Ok(p) => p,
+            Err(e) => return HttpResponse::InternalServerError().body(e),
+        };
+        let tgt = match resolve_peer_ref(&client, Some(tgt_id), &state.peer_cache).await {
+            Ok(p) => p,
+            Err(e) => return HttpResponse::InternalServerError().body(e),
+        };
+        if let Err(e) = client.forward_messages(tgt, &body.message_ids, src).await {
+            return HttpResponse::InternalServerError().body(format!("Copy failed: {}", e));
+        }
+    }
+    let uid = crate::auth_org::db_user_id(&sess);
+    supabase_org::audit_best_effort(
+        &org_id, uid, "file.copy", "folder", &tgt_id.to_string(),
+        serde_json::json!({ "count": body.message_ids.len(), "from": src_id, "to": tgt_id }),
+        None, None,
+    )
+    .await;
+    crate::events::publish(
+        &state,
+        "file.uploaded",
+        Some(&org_id),
+        serde_json::json!({ "count": body.message_ids.len(), "folder_id": tgt_id }),
+    );
+    HttpResponse::Ok().json(true)
+}
+
+/// `GET /api/org/{id}/files/search` — viewer+. Same `SearchGlobal` sweep as
+/// `files::search_files`, then scoped to channels owned by this org (the
+/// sweep walks the whole Telegram account: other orgs' drives and the
+/// personal drive are filtered out fail-closed), then the shared filters.
+pub async fn org_search_files(
+    state: web::Data<AppState>,
+    req: HttpRequest,
+    path: web::Path<String>,
+    query: web::Query<crate::models::SearchRequest>,
+) -> impl Responder {
+    let org_id = path.into_inner();
+    if let Err(e) = require_org_role(&state, &req, &org_id, "viewer").await {
+        return e;
+    }
+    let client = match get_client(&state).await {
+        Ok(c) => c,
+        Err(e) => return HttpResponse::InternalServerError().body(e),
+    };
+    use grammers_tl_types as tl;
+    let result = client
+        .invoke(&tl::functions::messages::SearchGlobal {
+            q: query.query.clone(),
+            filter: tl::enums::MessagesFilter::InputMessagesFilterDocument,
+            min_date: 0,
+            max_date: 0,
+            offset_rate: 0,
+            offset_peer: tl::enums::InputPeer::Empty,
+            offset_id: 0,
+            limit: crate::files::GLOBAL_SEARCH_PAGE_SIZE,
+            folder_id: None,
+            broadcasts_only: false,
+            groups_only: false,
+            users_only: false,
+        })
+        .await;
+    let messages: Vec<tl::enums::Message> = match result {
+        Ok(tl::enums::messages::Messages::Messages(msgs)) => msgs.messages,
+        Ok(tl::enums::messages::Messages::Slice(msgs)) => msgs.messages,
+        _ => Vec::new(),
+    };
+    let mut files: Vec<FileMetadata> = messages
+        .into_iter()
+        .filter_map(crate::files::extract_search_result)
+        .collect();
+    // Scope filter: one ownership probe per distinct hit channel.
+    let candidates: std::collections::HashSet<i64> = files.iter().filter_map(|f| f.folder_id).collect();
+    let mut allowed: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    for cid in candidates {
+        if org_channel_owned(&state, &org_id, &client, cid).await {
+            allowed.insert(cid);
+        }
+    }
+    files.retain(|f| f.folder_id.map(|id| allowed.contains(&id)).unwrap_or(false));
+    crate::files::apply_search_filters(&mut files, &query);
+    HttpResponse::Ok().json(files)
+}
+
+/// `PUT /api/org/{id}/folders/{fid}/rename` — editor+ with a write grant.
+/// Mirrors `folders::rename_folder` (EditTitle) but keeps the org title
+/// convention `{org} — {name} [TD]` so `org_scan_folders` display stripping
+/// keeps working, and verifies the channel belongs to this org.
+pub async fn org_rename_folder(
+    state: web::Data<AppState>,
+    req: HttpRequest,
+    path: web::Path<(String, i64)>,
+    body: web::Json<crate::models::RenameFolderRequest>,
+) -> impl Responder {
+    let (org_id, fid) = path.into_inner();
+    let sess = match require_org_role(&state, &req, &org_id, "editor").await {
+        Ok(s) => s,
+        Err(e) => return e,
+    };
+    if let Err(e) = crate::auth_org::check_folder_access(&state, &org_id, &sess, Some(fid), "write").await {
+        return e;
+    }
+    let clean = body.new_name.trim();
+    if clean.is_empty() {
+        return HttpResponse::BadRequest().body("Folder name cannot be empty");
+    }
+    let client = match get_client(&state).await {
+        Ok(c) => c,
+        Err(e) => return HttpResponse::InternalServerError().body(e),
+    };
+    if !org_channel_owned(&state, &org_id, &client, fid).await {
+        return HttpResponse::Forbidden().body("Folder does not belong to this organization");
+    }
+    let peer = match crate::utils::resolve_peer(&client, Some(fid), &state.peer_cache).await {
+        Ok(p) => p,
+        Err(e) => return HttpResponse::InternalServerError().body(e),
+    };
+    let input_channel = match peer {
+        Peer::Channel(c) => {
+            let raw = &c.raw;
+            grammers_tl_types::enums::InputChannel::Channel(grammers_tl_types::types::InputChannel {
+                channel_id: raw.id,
+                access_hash: raw.access_hash.unwrap_or(0),
+            })
+        }
+        _ => return HttpResponse::BadRequest().body("Only channels"),
+    };
+    let org_name = supabase_org::get_org_by_id(&org_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|o| o.name)
+        .unwrap_or_else(|| "Org".into());
+    match client
+        .invoke(&grammers_tl_types::functions::channels::EditTitle {
+            channel: input_channel,
+            title: format!("{} — {} [TD]", org_name, clean),
+        })
+        .await
+    {
+        Ok(_) => {
+            let uid = crate::auth_org::db_user_id(&sess);
+            supabase_org::audit_best_effort(
+                &org_id, uid, "folder.rename", "folder", &fid.to_string(),
+                serde_json::json!({ "name": clean }), None, None,
+            )
+            .await;
+            crate::events::publish(
+                &state,
+                "folder.updated",
+                Some(&org_id),
+                serde_json::json!({ "op": "rename", "folder_id": fid, "name": clean }),
+            );
+            HttpResponse::Ok().json(true)
+        }
+        Err(e) => HttpResponse::InternalServerError().body(map_error(e)),
+    }
+}

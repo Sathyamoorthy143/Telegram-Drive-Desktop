@@ -2,10 +2,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   setOrgContext, setOrgToken, getOrgToken, setOrgSlug, getOrgSlug,
-  moveFiles, searchFiles, getTrash, starFile,
+  moveFiles, copyFiles, searchFiles, getTrash, starFile,
   getSettings, createShare, searchFilesAdvanced, isOrgAuthError,
   getFavorites, getRecent, getTags, setTags, touchRecent,
-  getActivity, clearActivity, logActivity,
+  getActivity, clearActivity, logActivity, renameFolder,
 } from './api';
 
 describe('org-context guards', () => {
@@ -59,11 +59,13 @@ describe('org-context guards', () => {
   it('namespace-sensitive wrappers refuse under org context', () => {
     setOrgContext('org-1');
     try {
-      expect(() => moveFiles([], [])).toThrow(/organization context/);
-      expect(() => searchFiles('x')).toThrow(/organization context/);
-      expect(() => searchFilesAdvanced('x')).toThrow(/organization context/);
+      // Still master-only (no org equivalent by design).
       expect(() => getTrash()).toThrow(/organization context/);
       expect(() => getSettings()).toThrow(/organization context/);
+      // Move/copy/search/rename gained org endpoints — no longer refused.
+      expect(() => moveFiles([], []).catch(() => {})).not.toThrow();
+      expect(() => searchFiles('x').catch(() => {})).not.toThrow();
+      expect(() => searchFilesAdvanced('x').catch(() => {})).not.toThrow();
     } finally {
       setOrgContext(null);
     }
@@ -132,5 +134,35 @@ describe('org-context routing (meta/share/activity parity)', () => {
     expect(urlOf(3)).toContain('/api/activity');
     // Master getTags still unwraps the {tags} envelope.
     expect(await getTags(1)).toEqual([]);
+  });
+
+  it('move/copy/search/rename hit /api/org/{id}/* under org context', async () => {
+    setOrgContext('org-1');
+    await moveFiles([1], [], 2, 3);
+    expect(urlOf(0)).toContain('/api/org/org-1/files/move');
+    await copyFiles([1], [], 2, 3);
+    expect(urlOf(1)).toContain('/api/org/org-1/files/copy');
+    await searchFiles('report');
+    expect(urlOf(2)).toContain('/api/org/org-1/files/search?query=report');
+    await searchFilesAdvanced('report', { file_type: 'pdf' });
+    expect(urlOf(3)).toContain('/api/org/org-1/files/search?query=report');
+    expect(urlOf(3)).toContain('file_type=pdf');
+    await renameFolder(7, 'New Name');
+    expect(urlOf(4)).toContain('/api/org/org-1/folders/7/rename');
+    // None of them touched a master endpoint.
+    for (let i = 0; i < 5; i++) expect(urlOf(i)).not.toMatch(/\/api\/files\/|\/api\/folders\//);
+  });
+
+  it('move/copy/search/rename stay on master endpoints without org context', async () => {
+    setOrgContext(null);
+    await moveFiles([1], [], 2, 3);
+    expect(urlOf(0)).toContain('/api/files/move');
+    await copyFiles([1], [], 2, 3);
+    expect(urlOf(1)).toContain('/api/files/copy');
+    await searchFiles('report');
+    expect(urlOf(2)).toContain('/api/files/search?query=report');
+    await renameFolder(7, 'New Name');
+    expect(urlOf(3)).toContain('/api/folders/7/rename');
+    for (let i = 0; i < 4; i++) expect(urlOf(i)).not.toContain('/api/org/');
   });
 });

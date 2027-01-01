@@ -64,6 +64,9 @@ export function queryKeysForEvent(kind: string): (readonly unknown[])[] {
             return [['files'], ['trash'], ['favorites']];
         case 'file.restored':
             return [['files'], ['trash']];
+        case 'file.moved':
+            // Forwarding rewrites message ids in both folders.
+            return [['files'], ['favorites'], ['recent']];
         case 'folder.updated':
             return [['folders'], ['files']];
         case 'org.alert':

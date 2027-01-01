@@ -67,7 +67,7 @@ Org permissions are enforced in the backend:
 |---|---|---|---|---|---|
 | list / preview / thumbnail | ✅ | ✅ | ✅ | ✅ | `view` |
 | download / stream | ✅ | ✅ | ✅ | ✅ | `read` |
-| upload / delete / mkdir / trash | ❌ | ✅ | ✅ | ✅ | `write` |
+| upload / delete / mkdir / trash / move / copy / rename | ❌ | ✅ | ✅ | ✅ | `write` |
 | members / settings / grants / audit | ❌ | ❌ | ✅ | ✅ | — |
 
 A row in `org_folder_grants` **replaces** the member's org role for that
@@ -76,10 +76,10 @@ subfolder only.
 ## Realtime
 
 `GET /api/events` is an SSE stream. The backend broadcasts in-process events:
-`file.uploaded`, `file.deleted`, `folder.updated`, `session.revoked`,
-`org.alert`. Clients invalidate the relevant TanStack Query keys. The trash
-purge watchers and the SSE relay only work on the single Render instance (by
-design).
+`file.uploaded`, `file.deleted`, `file.restored`, `file.moved`, `folder.updated`,
+`session.revoked`, `org.alert`. Clients invalidate the relevant TanStack Query
+keys. The trash purge watchers and the SSE relay only work on the single Render
+instance (by design).
 
 ## Offline
 
@@ -87,6 +87,8 @@ design).
   cached fallback when offline).
 - Upload sessions persist resumable state in `src/lib/uploadSession.ts`.
 - Thumbnails are cached client-side in `src/lib/thumbnailCache.ts`.
+- Folder listings snapshot to IndexedDB (`src/lib/offline/db.ts`, tier-2
+  fallback behind the localStorage cache) with a 24 h TTL.
 
 ## Platform shells
 

@@ -139,7 +139,7 @@ pub async fn download_file(
     .await
 }
 
-async fn forward_and_delete(
+pub(crate) async fn forward_and_delete(
     client: &grammers_client::Client,
     src: grammers_session::types::PeerRef,
     tgt: grammers_session::types::PeerRef,
@@ -217,7 +217,7 @@ pub async fn copy_files(
     HttpResponse::Ok().json(true)
 }
 
-fn extract_search_result(msg: grammers_tl_types::enums::Message) -> Option<FileMetadata> {
+pub(crate) fn extract_search_result(msg: grammers_tl_types::enums::Message) -> Option<FileMetadata> {
     let m = match msg {
         grammers_tl_types::enums::Message::Message(m) => m,
         _ => return None,
@@ -295,6 +295,14 @@ pub async fn search_files(
         .into_iter()
         .filter_map(extract_search_result)
         .collect();
+    apply_search_filters(&mut files, &query);
+    HttpResponse::Ok().json(files)
+}
+
+/// Post-filters shared by the master and org search endpoints (type, size,
+/// date). Extracted so both scopes stay behavior-identical; pure, unit-tested
+/// in `tests`.
+pub(crate) fn apply_search_filters(files: &mut Vec<FileMetadata>, query: &SearchRequest) {
     if let Some(t) = query.file_type.clone() {
         let t = t.to_lowercase();
         files.retain(|f| {
@@ -320,7 +328,6 @@ pub async fn search_files(
     if let Some(before) = query.before.clone() {
         files.retain(|f| f.created_at <= before);
     }
-    HttpResponse::Ok().json(files)
 }
 
 pub async fn file_hash(
@@ -386,5 +393,51 @@ mod tests {
         let json = serde_json::to_string(&stats).unwrap();
         assert!(json.contains("up_bytes"));
         assert!(json.contains("down_bytes"));
+    }
+
+    fn sample(name: &str, size: u64, ext: &str) -> FileMetadata {
+        FileMetadata {
+            id: 1,
+            folder_id: None,
+            name: name.into(),
+            size,
+            mime_type: Some("application/octet-stream".into()),
+            file_ext: Some(ext.into()),
+            created_at: "2026-01-01T00:00:00".into(),
+            icon_type: "file".into(),
+        }
+    }
+
+    #[test]
+    fn search_filters_apply_type_size_and_date() {
+        let mut files = vec![
+            sample("a.pdf", 100, "pdf"),
+            sample("b.zip", 500, "zip"),
+            sample("c.pdf", 5000, "pdf"),
+        ];
+        // Type filter keeps both PDFs.
+        let q = SearchRequest { query: String::new(), file_type: Some("PDF".into()), min_size: None, max_size: None, after: None, before: None };
+        apply_search_filters(&mut files, &q);
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().all(|f| f.name.ends_with(".pdf")));
+
+        // Size filter then trims to the small PDF.
+        let q = SearchRequest { query: String::new(), file_type: None, min_size: None, max_size: Some(1000), after: None, before: None };
+        apply_search_filters(&mut files, &q);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "a.pdf");
+
+        // Date window excludes everything outside it.
+        let q = SearchRequest { query: String::new(), file_type: None, min_size: None, max_size: None, after: Some("2027-01-01".into()), before: None };
+        apply_search_filters(&mut files, &q);
+        assert!(files.is_empty());
+    }
+
+    #[test]
+    fn search_filters_pass_everything_when_no_filters() {
+        let mut files = vec![sample("a.pdf", 1, "pdf"), sample("b.mp4", 2, "mp4")];
+        let q = SearchRequest { query: "anything".into(), file_type: None, min_size: None, max_size: None, after: None, before: None };
+        apply_search_filters(&mut files, &q);
+        assert_eq!(files.len(), 2);
     }
 }

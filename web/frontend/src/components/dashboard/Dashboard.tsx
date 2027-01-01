@@ -161,7 +161,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
         setShowActivityLog(open);
     }, []);
     // Global search has no org backend — toast once per mount, stay silent after.
-    const searchOrgToastShown = useRef(false);
+    const searchErrToastShown = useRef(false);
     const { isLocked, hasPin, notificationMode, queueToast, setBusy, lock } = useLock();
     const orgId = api.getOrgContext();
     const { alerts, newCount: alertCount, clearNewCount, expired: alertsExpired } = useOrgAlerts(orgId);
@@ -757,13 +757,6 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     }, [selectedIds, activeFolderId, queryClient]);
 
     const handleGlobalSearch = useCallback(async (q: string) => {
-        if (orgMode) {
-            if (!searchOrgToastShown.current) {
-                searchOrgToastShown.current = true;
-                toast.error('Search is not available in organization context');
-            }
-            return [];
-        }
         try {
             // parse inline filters: type:pdf size>10MB size<100MB
             let query = q; let file_type = searchFilters.file_type || undefined;
@@ -772,9 +765,18 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
             const tm = q.match(/type:(\w+)/i); if (tm) { file_type = tm[1].toLowerCase(); query = query.replace(tm[0], '').trim(); }
             const smax = q.match(/size<\s*(\d+(?:\.\d+)?)\s*(MB|GB|KB)?/i); if (smax) { const v = parseFloat(smax[1]); const u = (smax[2]||'MB').toUpperCase(); max_size = v*(u==='GB'?1024*1024*1024:u==='KB'?1024:1024*1024); query = query.replace(smax[0],'').trim(); }
             const smin = q.match(/size>\s*(\d+(?:\.\d+)?)\s*(MB|GB|KB)?/i); if (smin) { const v = parseFloat(smin[1]); const u = (smin[2]||'MB').toUpperCase(); min_size = v*(u==='GB'?1024*1024*1024:u==='KB'?1024:1024*1024); query = query.replace(smin[0],'').trim(); }
+            // Org mode routes to /api/org/{id}/files/search internally (parity).
             return await api.searchFilesAdvanced(query || q, { file_type, min_size, max_size });
-        } catch { return []; }
-    }, [searchFilters, orgMode]);
+        } catch (e: any) {
+            // Search fires per keystroke: surface the first failure only, so a
+            // dead backend (or a missing org route) can't stack toasts.
+            if (!searchErrToastShown.current) {
+                searchErrToastShown.current = true;
+                toast.error(orgErr(e, 'Search failed'));
+            }
+            return [];
+        }
+    }, [searchFilters]);
 
     const handleRename = useCallback(async (id: number, newName: string, isFolder: boolean) => {
         if (isFolder) {
@@ -823,7 +825,6 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     }, [selectedIds, displayedFiles, activeFolderId, askPrompt, orgMode]);
 
     const handleBulkRename = useCallback(async () => {
-        if (orgMode) { toast.error('Rename folder is not available in organization context'); return; }
         const folderSel = selectedIds
             .map(id => displayedFiles.find(x => x.id === id))
             .filter((f): f is any => !!f && f.type === 'folder');
