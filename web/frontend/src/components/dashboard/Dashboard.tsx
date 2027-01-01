@@ -131,20 +131,14 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     // In org mode surface that message via toast; master toasts unchanged.
     const orgErr = (e: any, fallback: string) =>
         orgMode && /not available in organization/i.test(String(e?.message || '')) ? String(e.message) : fallback;
-    // Drive-view navigation with org guards: master Starred/Recent have no
-    // org backend — toast instead of rendering a silently-broken view. Trash
-    // IS org-backed (getOrgTrash/restoreOrgTrash/purgeOrgTrash), so -1 stays
-    // navigable in org mode and the trash query/handlers route per-mode below.
+    // Drive-view navigation. Starred/Recent/Trash are all org-backed now
+    // (meta routes under /api/org/{id}/meta/* + org trash), so every special
+    // view stays navigable in org mode.
     const selectDriveView = useCallback((id: number | null) => {
-        if (orgMode && (id === -2 || id === -3)) {
-            const feature = id === -2 ? 'Favorites' : 'Recent';
-            toast.error(`${feature} is not available in organization context`);
-            return;
-        }
         setOrgAdminView(null);
         setShowStorageDashboard(false);
         setActiveFolderId(id);
-    }, [orgMode]);
+    }, []);
     const openStorageDashboard = useCallback(() => {
         setOrgAdminView(null);
         setShowStorageDashboard(true);
@@ -154,12 +148,11 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
         setShowInsights(false);
         setActiveFolderId(id);
     }, []);
-    // Master activity log has no org backend (org activity lives in the admin
-    // Activity panel) and TransferLogs crashes on its sync throw — guard here.
+    // Activity log routes per-mode inside api.getActivity (org audit rows
+    // map onto the master shape), so opening it works in org mode too.
     const openActivityLog = useCallback((open: boolean) => {
-        if (orgMode && open) { toast.error('Activity log is not available in organization context'); return; }
         setShowActivityLog(open);
-    }, [orgMode]);
+    }, []);
     // Global search has no org backend — toast once per mount, stay silent after.
     const searchOrgToastShown = useRef(false);
     const { isLocked, hasPin, notificationMode, queueToast, setBusy, lock } = useLock();
@@ -483,13 +476,15 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     const { data: favRows = [], refetch: refetchFav } = useQuery({
         queryKey: ['favorites'],
         queryFn: () => api.getFavorites(),
-        enabled: activeFolderId === -2 && !orgMode,
+        // Org-backed: api.getFavorites routes to /api/org/{id}/meta/favorites.
+        enabled: activeFolderId === -2,
         staleTime: 10000,
     });
     const { data: recentRows = [] } = useQuery({
         queryKey: ['recent'],
         queryFn: () => api.getRecent(),
-        enabled: activeFolderId === -3 && !orgMode,
+        // Org-backed: api.getRecent routes to /api/org/{id}/meta/recent.
+        enabled: activeFolderId === -3,
         staleTime: 10000,
     });
     const favFiles = useMemo(() => (favRows as any[]).map((f: any) => ({
@@ -769,7 +764,6 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
 
     // P1-2: bulk star / tag / rename (folders support rename via API; files use star+tag)
     const handleBulkStar = useCallback(async (starred: boolean) => {
-        if (orgMode) { toast.error('Star is not available in organization context'); return; }
         if (selectedIds.length === 0) return;
         const targets = selectedIds
             .map((id) => ({ id, f: displayedFiles.find(x => x.id === id) }))
@@ -784,7 +778,6 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     }, [selectedIds, displayedFiles, activeFolderId, refetchFav, queryClient, orgMode]);
 
     const handleBulkTag = useCallback(async () => {
-        if (orgMode) { toast.error('Tags is not available in organization context'); return; }
         if (selectedIds.length === 0) return;
         const tag = await askPrompt({
             title: 'Add tag',
@@ -1700,7 +1693,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                     onDragStart={(fileId) => setInternalDragFileId(fileId)}
                     onDragEnd={() => setTimeout(() => setInternalDragFileId(null), 50)}
                     onRename={handleRename} onCut={handleCut} onCopy={handleCopy}
-                    onMove={() => setShowMoveModal(true)} onShare={handleShare} onEdit={handleEdit} onVersions={(f)=>setVersionsFile(f)} onStar={handleStar} starredIds={starredIds} onTags={(f)=>{ if (orgMode) { toast.error('Tags is not available in organization context'); return; } setTagFile(f); }} onPaste={() => handlePaste()}
+                    onMove={() => setShowMoveModal(true)} onShare={handleShare} onEdit={handleEdit} onVersions={(f)=>setVersionsFile(f)} onStar={handleStar} starredIds={starredIds} onTags={(f)=>{ setTagFile(f); }} onPaste={() => handlePaste()}
                     canPaste={!!clipboard} onOpenFolder={(id) => setActiveFolderId(id)}
                     folders={folders}
                     onProperties={(file) => {

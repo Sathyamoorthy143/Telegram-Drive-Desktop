@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   setOrgContext, setOrgToken, getOrgToken, setOrgSlug, getOrgSlug,
   moveFiles, searchFiles, getTrash, starFile,
   getSettings, createShare, searchFilesAdvanced, isOrgAuthError,
+  getFavorites, getRecent, getTags, setTags, touchRecent,
+  getActivity, clearActivity, logActivity,
 } from './api';
 
 describe('org-context guards', () => {
@@ -61,11 +63,74 @@ describe('org-context guards', () => {
       expect(() => searchFiles('x')).toThrow(/organization context/);
       expect(() => searchFilesAdvanced('x')).toThrow(/organization context/);
       expect(() => getTrash()).toThrow(/organization context/);
-      expect(() => starFile(1, 2, true)).toThrow(/organization context/);
       expect(() => getSettings()).toThrow(/organization context/);
-      expect(() => createShare(1, 2)).toThrow(/organization context/);
     } finally {
       setOrgContext(null);
     }
+  });
+});
+
+describe('org-context routing (meta/share/activity parity)', () => {
+  const okRes = (body: string) => ({
+    ok: true,
+    status: 200,
+    headers: { get: (k: string) => (k.toLowerCase() === 'content-type' ? 'application/json' : null) },
+    text: async () => body,
+  });
+  const urlOf = (i: number) => String(vi.mocked(fetch).mock.calls[i][0]);
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal('fetch', vi.fn(async () => okRes('[]')));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    setOrgContext(null);
+  });
+
+  it('meta wrappers hit /api/org/{id}/meta/* under org context', async () => {
+    setOrgContext('org-1');
+    await getFavorites();
+    expect(urlOf(0)).toContain('/api/org/org-1/meta/favorites');
+    await getRecent();
+    expect(urlOf(1)).toContain('/api/org/org-1/meta/recent');
+    await starFile(1, 2, true);
+    expect(urlOf(2)).toContain('/api/org/org-1/meta/star');
+    await setTags(1, ['a'], 2);
+    expect(urlOf(3)).toContain('/api/org/org-1/meta/tags');
+    await touchRecent(1, 2, 'f.pdf', 10);
+    expect(urlOf(4)).toContain('/api/org/org-1/meta/touch');
+    // getTags unwraps the {tags} envelope to the bare array consumers need.
+    expect(await getTags(1)).toEqual([]);
+  });
+
+  it('share and activity wrappers hit org endpoints under org context', async () => {
+    setOrgContext('org-1');
+    await createShare(1, 2);
+    expect(urlOf(0)).toContain('/api/org/org-1/share');
+    await getActivity();
+    expect(urlOf(1)).toContain('/api/org/org-1/activity');
+    await logActivity('star', 'd', 'n');
+    expect(urlOf(2)).toContain('/api/org/org-1/activity');
+    await clearActivity();
+    expect(urlOf(3)).toContain('/api/org/org-1/activity/clear');
+  });
+
+  it('master wrappers stay on /api/* without org context', async () => {
+    setOrgContext(null);
+    await getFavorites();
+    expect(urlOf(0)).toContain('/api/meta/favorites');
+    expect(urlOf(0)).not.toContain('/api/org/');
+    await starFile(1, 2, true);
+    expect(urlOf(1)).toContain('/api/meta/star');
+    await createShare(1, 2);
+    expect(urlOf(2)).toContain('/api/share');
+    expect(urlOf(2)).not.toContain('/api/org/');
+    await getActivity();
+    expect(urlOf(3)).toContain('/api/activity');
+    // Master getTags still unwraps the {tags} envelope.
+    expect(await getTags(1)).toEqual([]);
   });
 });

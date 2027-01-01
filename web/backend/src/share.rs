@@ -1,4 +1,4 @@
-use actix_web::{web, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -137,7 +137,35 @@ async fn supabase_req(method: &str, path: &str, body: Option<serde_json::Value>)
     req.send().await.map_err(|e| e.to_string())
 }
 
-pub async fn create_share(state: web::Data<AppState>, req: web::Json<CreateShareRequest>) -> impl Responder {
+pub async fn create_share(
+    state: web::Data<AppState>,
+    req: HttpRequest,
+    body: web::Json<CreateShareRequest>,
+) -> impl Responder {
+    let scope = crate::meta::scope_of(&req);
+    create_share_scoped(state, scope, body.into_inner()).await
+}
+
+/// `POST /api/org/{id}/share` — org-scoped share creation (parity with the
+/// master drive). The public `/s/{token}` route serves org shares from the
+/// org MAIN channel (see `public_share`).
+pub async fn org_create_share(
+    state: web::Data<AppState>,
+    req: HttpRequest,
+    path: web::Path<String>,
+    body: web::Json<CreateShareRequest>,
+) -> impl Responder {
+    match crate::auth_org::require_org_role(&state, &req, &path, "viewer").await {
+        Err(e) => e,
+        Ok(sess) => create_share_scoped(state, sess.org_id, body.into_inner()).await,
+    }
+}
+
+async fn create_share_scoped(
+    state: web::Data<AppState>,
+    scope: String,
+    req: CreateShareRequest,
+) -> HttpResponse {
     if crate::auth::get_client(&state).await.is_err() {
         return HttpResponse::Unauthorized().body("Not authenticated");
     }
@@ -157,7 +185,7 @@ pub async fn create_share(state: web::Data<AppState>, req: web::Json<CreateShare
     // Best-effort Supabase row so links show up in list/revoke/views.
     // Failures (e.g. missing table) are logged, never fatal — unless a
     // password was requested, which must be enforceable to exist at all.
-    let row = serde_json::json!({
+    let mut row = serde_json::json!({
         "token": token,
         "message_id": req.message_id,
         "folder_id": req.folder_id,
@@ -167,8 +195,26 @@ pub async fn create_share(state: web::Data<AppState>, req: web::Json<CreateShare
         "custom_slug": custom_slug,
         "max_views": max_views,
         "role": req.role.clone().unwrap_or_else(|| "download".to_string()),
+        "scope": scope,
     });
-    match supabase_req("POST", "shared_links", Some(row)).await {
+    let mut resp = supabase_req("POST", "shared_links", Some(row.clone())).await;
+    // Pre-007 schema (no scope column, 400): the master drive retries without
+    // the column so old deployments keep working. Org scopes must not — an
+    // unscoped row would show up in the master share list (cross-tenant leak).
+    if matches!(&resp, Ok(r) if r.status().as_u16() == 400) {
+        let is_master = row.get("scope").and_then(|v| v.as_str()) == Some("master");
+        if is_master {
+            if let Some(obj) = row.as_object_mut() {
+                obj.remove("scope");
+            }
+            resp = supabase_req("POST", "shared_links", Some(row)).await;
+        } else {
+            return HttpResponse::InternalServerError().body(
+                "Org shares need the latest schema: run migration 007_scope_metadata.sql in Supabase, then retry.",
+            );
+        }
+    }
+    match resp {
         Ok(resp) if resp.status().is_success() => {}
         Ok(resp) => {
             let txt = resp.text().await.unwrap_or_default();
@@ -194,23 +240,99 @@ pub async fn create_share(state: web::Data<AppState>, req: web::Json<CreateShare
     HttpResponse::Ok().json(serde_json::json!({ "token": token, "url": url, "expires_at": expires_at }))
 }
 
-pub async fn list_shares(state: web::Data<AppState>, query: web::Query<crate::models::LimitQuery>) -> impl Responder {
-    if crate::auth::get_client(&state).await.is_err() {
-        return HttpResponse::Unauthorized().body("Not authenticated");
-    }
+pub async fn list_shares(
+    state: web::Data<AppState>,
+    req: HttpRequest,
+    query: web::Query<crate::models::LimitQuery>,
+) -> impl Responder {
+    let scope = crate::meta::scope_of(&req);
     let limit = crate::models::clamp_limit(query.limit, 500);
-    match supabase_req("GET", &format!("shared_links?select=*&order=created_at.desc&limit={}", limit), None).await {
-        Ok(r) if r.status().is_success() => HttpResponse::Ok().json(r.json::<serde_json::Value>().await.unwrap_or(serde_json::json!([]))),
-        _ => HttpResponse::Ok().json(serde_json::json!([]))
+    list_shares_scoped(state, scope, limit).await
+}
+
+/// `GET /api/org/{id}/share` — org member's share list (org scope only).
+pub async fn org_list_shares(
+    state: web::Data<AppState>,
+    req: HttpRequest,
+    path: web::Path<String>,
+    query: web::Query<crate::models::LimitQuery>,
+) -> impl Responder {
+    match crate::auth_org::require_org_role(&state, &req, &path, "viewer").await {
+        Err(e) => e,
+        Ok(sess) => {
+            let limit = crate::models::clamp_limit(query.limit, 500);
+            list_shares_scoped(state, sess.org_id, limit).await
+        }
     }
 }
 
-pub async fn delete_share(state: web::Data<AppState>, path: web::Path<String>) -> impl Responder {
+async fn list_shares_scoped(state: web::Data<AppState>, scope: String, limit: i64) -> HttpResponse {
     if crate::auth::get_client(&state).await.is_err() {
         return HttpResponse::Unauthorized().body("Not authenticated");
     }
+    let scoped = format!(
+        "shared_links?select=*&scope=eq.{}&order=created_at.desc&limit={}",
+        scope, limit
+    );
+    let legacy = format!("shared_links?select=*&order=created_at.desc&limit={}", limit);
+    let resp = match supabase_req("GET", &scoped, None).await {
+        Ok(r) if r.status().is_success() => Some(r),
+        // Pre-007 schema (no scope column): only the master drive falls back
+        // to the unscoped list. Org scopes return [] rather than leak the
+        // master drive's shares.
+        Ok(r) if r.status().as_u16() == 400 && scope == "master" => {
+            supabase_req("GET", &legacy, None).await.ok().filter(|r| r.status().is_success())
+        }
+        _ => None,
+    };
+    match resp {
+        Some(r) => {
+            HttpResponse::Ok().json(r.json::<serde_json::Value>().await.unwrap_or(serde_json::json!([])))
+        }
+        None => HttpResponse::Ok().json(serde_json::json!([])),
+    }
+}
+
+pub async fn delete_share(
+    state: web::Data<AppState>,
+    req: HttpRequest,
+    path: web::Path<String>,
+) -> impl Responder {
+    let scope = crate::meta::scope_of(&req);
     let token = path.into_inner();
-    let _ = supabase_req("DELETE", &format!("shared_links?token=eq.{}", token), None).await;
+    delete_share_scoped(state, scope, token).await
+}
+
+/// `DELETE /api/org/{id}/share/{token}` — revoke an org share link.
+pub async fn org_delete_share(
+    state: web::Data<AppState>,
+    req: HttpRequest,
+    path: web::Path<(String, String)>,
+) -> impl Responder {
+    let (org_id, token) = path.into_inner();
+    match crate::auth_org::require_org_role(&state, &req, &org_id, "viewer").await {
+        Err(e) => e,
+        Ok(sess) => delete_share_scoped(state, sess.org_id, token).await,
+    }
+}
+
+async fn delete_share_scoped(state: web::Data<AppState>, scope: String, token: String) -> HttpResponse {
+    if crate::auth::get_client(&state).await.is_err() {
+        return HttpResponse::Unauthorized().body("Not authenticated");
+    }
+    let scoped = format!("shared_links?token=eq.{}&scope=eq.{}", token, scope);
+    let ok = supabase_req("DELETE", &scoped, None)
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false);
+    if !ok {
+        // Pre-007 schema: only the master drive may fall back to a token-only
+        // delete. Org scopes skip it — a token-only delete could remove a
+        // master-drive share (cross-tenant write).
+        if scope == "master" {
+            let _ = supabase_req("DELETE", &format!("shared_links?token=eq.{}", token), None).await;
+        }
+    }
     HttpResponse::Ok().json(true)
 }
 
@@ -255,6 +377,34 @@ pub async fn public_share(
             let name = row.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
             (mid, fid, name)
         }
+    };
+    // Tenant scope of this share: 'master' (default) or an org uuid, read
+    // from the shared_links row written at creation time. Org shares live in
+    // the org's MAIN channel — resolving a null-folder org share against the
+    // master channel would 404 or serve the wrong file (message ids are
+    // per-channel). No row / no Supabase → master, same degraded mode the
+    // password gate and view caps already use.
+    let scope_org: Option<String> = match supabase_req(
+        "GET",
+        &format!("shared_links?or=(token.eq.{0},custom_slug.eq.{0})&select=scope", token),
+        None,
+    )
+    .await
+    {
+        Ok(r) if r.status().is_success() => r
+            .json::<Vec<serde_json::Value>>()
+            .await
+            .ok()
+            .and_then(|rows| rows.into_iter().next())
+            .and_then(|row| row.get("scope").and_then(|v| v.as_str()).map(str::to_string))
+            .filter(|s| !s.is_empty() && s != "master"),
+        _ => None,
+    };
+    let default_channel: Option<i64> = match scope_org {
+        // Org share: the org MAIN channel (None when unprovisioned — the
+        // link then fails loudly instead of serving master files).
+        Some(org_id) => crate::storage::org_channel_ids(&org_id).await.0,
+        None => crate::storage::main_id(&state),
     };
     // View counting applies to both token flavors (best effort): the row is
     // created at share time in both cases, so the RPC is a harmless no-op
@@ -342,7 +492,7 @@ pub async fn public_share(
         Ok(c) => c,
         Err(e) => return HttpResponse::InternalServerError().body(e),
     };
-    let peer = match crate::utils::resolve_peer_ref(&client, fid.or(crate::storage::main_id(&state)), &state.peer_cache).await {
+    let peer = match crate::utils::resolve_peer_ref(&client, fid.or(default_channel), &state.peer_cache).await {
         Ok(p) => p,
         Err(e) => return HttpResponse::InternalServerError().body(e),
     };
@@ -380,7 +530,7 @@ pub async fn public_share(
         &state,
         &req,
         fid,
-        crate::storage::main_id(&state),
+        default_channel,
         mid,
         workers,
         Some(disp),

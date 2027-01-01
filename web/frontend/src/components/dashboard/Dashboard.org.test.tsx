@@ -4,30 +4,36 @@ import { useState, useEffect, useRef } from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
 /*
- * TASK 4 AUDIT — every `requireNoOrgContext` guarded export in api.ts that is
- * reachable from Dashboard.tsx (handler → guarded call):
+ * TASK 4 AUDIT (updated: multi-device org parity) — Dashboard.tsx handlers →
+ * api.ts calls under org context:
  *
- *   handleBulkMove      → api.moveFiles (orgErr toast)
- *   handlePaste         → api.moveFiles / api.copyFiles (orgErr toast)
- *   handleDropOnFolder  → api.moveFiles (orgErr toast)
- *   handleGlobalSearch  → api.searchFilesAdvanced (+ api.searchFiles unused) (orgMode early-return + one-time toast)
- *   bandwidth query     → api.getBandwidth (query disabled in orgMode → widget hidden, absence asserted)
- *   handleRename / handleBulkRename → api.renameFolder (orgErr toast / early-return toast)
- *   handleFolderDelete / handleDelete / handleBulkDelete → api.deleteFolder (orgErr toast)
- *   folder Properties entries (Sidebar + FileExplorer) → api.getFolderProperties (open-site toast; modal would crash on sync throw)
- *   SettingsModal open   → api.getSettings / api.saveSettings (safe: internal try/catch + save toast already surfaces e.message; no guard)
- *   trash view/query     → api.getOrgTrash / restoreOrgTrash / purgeOrgTrash in orgMode
- *     (adapted, not blocked); empty-all has no org endpoint → toast; master fns untouched
- *   bulk delete          → poolCount `ok` shortfall surfaces toast.error(`Deleted ok of n`)
- *   starred view/query   → api.getFavorites (nav blocked with toast; query disabled)
- *   recent view/query    → api.getRecent (nav blocked with toast; query disabled)
- *   handleStar / handleBulkStar → api.starFile (already surfaces e.message / early-return toast)
- *   tags entry / handleBulkTag → api.getTags / api.setTags (open-site toast — TagsModal would crash on sync throw; bulk early-return toast)
- *   handleShare         → api.createShare (already surfaces e.message via catch)
- *   VersionsModal / AllVersionsModal entries → api.getVersions / getAllVersions / restoreVersion / recordVersion (safe: internal try/catch surfaces e.message; no guard)
- *   activity log entries (Sidebar + floating + palette) → api.getActivity / clearActivity / logActivity (open-site toast — TransferLogs would crash on sync throw; fire-and-forget logActivity stays swallowed)
- *   handlePreview / downloads / uploads → api.touchRecent / api.downloadFile / uploadFileResumable (safe: org-routed or swallowed; no guard)
- *   user info / folders / camera upload / insights / duplicates / command palette → api.getUserInfo / scanFolders / getFiles (safe: unguarded or org-routed; no guard)
+ *   ORG-BACKED NOW (dual-mode api wrappers route to /api/org/{id}/...;
+ *   tests assert the feature opens/acts with no "not available" toast):
+ *     starred view/query   → api.getFavorites  → /org/{id}/meta/favorites
+ *     recent view/query    → api.getRecent     → /org/{id}/meta/recent
+ *     handleStar / bulk    → api.starFile      → /org/{id}/meta/star
+ *     tags entry / bulk    → api.getTags/setTags → /org/{id}/meta/tags
+ *     handleShare          → api.createShare   → /org/{id}/share
+ *     activity log entries → api.getActivity/clearActivity/logActivity
+ *                            → /org/{id}/activity[...]
+ *     trash view/query     → api.getOrgTrash / restoreOrgTrash / purgeOrgTrash
+ *       (explicit org fns); empty-all has no org endpoint → toast
+ *     handlePreview / downloads / uploads → api.touchRecent / downloadFile /
+ *       uploadFileResumable (org-routed or swallowed; no guard)
+ *
+ *   STILL BLOCKED (master-only backend; toast is the contract):
+ *     handleBulkMove / handlePaste / handleDropOnFolder → api.moveFiles/copyFiles
+ *     handleGlobalSearch → api.searchFilesAdvanced (+ one-time toast)
+ *     bandwidth query    → api.getBandwidth (query disabled → widget hidden)
+ *     handleRename / handleBulkRename → api.renameFolder
+ *     handleFolderDelete / handleDelete / handleBulkDelete → api.deleteFolder
+ *     folder Properties entries → api.getFolderProperties (open-site toast)
+ *     SettingsModal → api.getSettings / saveSettings (internal try/catch)
+ *     VersionsModal / AllVersionsModal → api.getVersions / getAllVersions /
+ *       restoreVersion / recordVersion (master-only by design)
+ *     bulk delete → poolCount shortfall surfaces `Deleted ok of n`
+ *     user info / folders / camera upload / insights / duplicates / palette →
+ *       getUserInfo / scanFolders / getFiles (safe: unguarded or org-routed)
  */
 
 const { mockFilesState } = vi.hoisted(() => ({ mockFilesState: { files: [] as any[] } }));
@@ -59,21 +65,23 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
       // query flips from disabled to enabled when Trash is clicked, so
       // conditional useState/useEffect would reorder hooks mid-mount.
       const [asyncData, setAsyncData] = useState<any[] | undefined>(undefined);
-      const isTrash = opts?.queryKey?.[0] === 'trash' && typeof opts?.queryFn === 'function';
-      const trashEnabled = isTrash && opts?.enabled !== false;
+      const key = opts?.queryKey?.[0];
+      // Trash/favorites/recent execute their real queryFn so org-mode
+      // routing (org variants + row mapping) is exercised; other keys keep
+      // the static stub.
+      const isAsync = ['trash', 'favorites', 'recent'].includes(key) && typeof opts?.queryFn === 'function';
+      const asyncEnabled = isAsync && opts?.enabled !== false;
       const queryFnRef = useRef(opts?.queryFn);
       queryFnRef.current = opts?.queryFn;
       useEffect(() => {
-        if (!trashEnabled) return;
+        if (!asyncEnabled) return;
         let live = true;
         queryFnRef.current().then((d: any) => { if (live) setAsyncData(d); }).catch(() => { if (live) setAsyncData([]); });
         return () => { live = false; };
-      }, [trashEnabled]);
+      }, [asyncEnabled]);
       if (opts?.enabled === false) return { data: undefined, isLoading: false, error: null, refetch: vi.fn() };
-      if (opts?.queryKey?.[0] === 'files') return { data: mockFilesState.files, isLoading: false, error: null };
-      // Trash executes its real queryFn so org-mode routing (getOrgTrash +
-      // row mapping) is exercised; other keys keep the static stub.
-      if (isTrash) return { data: asyncData, isLoading: asyncData === undefined, error: null, refetch: vi.fn() };
+      if (key === 'files') return { data: mockFilesState.files, isLoading: false, error: null };
+      if (isAsync) return { data: asyncData, isLoading: asyncData === undefined, error: null, refetch: vi.fn() };
       return { data: [], isLoading: false, error: null, refetch: vi.fn() };
     },
     useQueryClient: () => ({ invalidateQueries: vi.fn(), prefetchQuery: vi.fn(), setQueryData: vi.fn() }),
@@ -102,8 +110,8 @@ vi.mock('../../api', async (importOriginal) => {
     restoreOrgTrash: vi.fn(async () => true),
     purgeOrgTrash: vi.fn(async () => true),
     deleteFile: vi.fn(async () => true),
-    getFavorites: boom('Favorites'),
-    getRecent: boom('Recent'),
+    getFavorites: vi.fn(async () => []),
+    getRecent: vi.fn(async () => []),
     getBandwidth: boom('Bandwidth stats'),
     moveFiles: boom('Move'),
     copyFiles: boom('Copy'),
@@ -114,16 +122,16 @@ vi.mock('../../api', async (importOriginal) => {
     getFolderProperties: (id: number) => { throw new Error(orgErr('Folder properties')); },
     getSettings: () => { throw new Error(orgErr('Master settings')); },
     saveSettings: () => { throw new Error(orgErr('Master settings')); },
-    starFile: boom('Star'),
-    getTags: (id: number) => { throw new Error(orgErr('Tags')); },
-    setTags: boom('Tags'),
-    createShare: boom('Share links'),
+    starFile: vi.fn(async () => true),
+    getTags: vi.fn(async () => []),
+    setTags: vi.fn(async () => true),
+    createShare: vi.fn(async () => ({ url: 'https://example.test/s/tok1', token: 'tok1' })),
     getVersions: boom('Versions'),
     getAllVersions: boom('Versions'),
     restoreVersion: boom('Versions'),
     recordVersion: boom('Versions'),
-    getActivity: () => { throw new Error(orgErr('Activity log')); },
-    clearActivity: boom('Activity log'),
+    getActivity: vi.fn(async () => []),
+    clearActivity: vi.fn(async () => true),
     logActivity: vi.fn(async () => true),
     touchRecent: vi.fn(async () => true),
   };
@@ -188,7 +196,7 @@ describe('Dashboard org mode', () => {
 });
 
 describe('Dashboard org mode unavailable-feature guards', () => {
-  it('toasts instead of crashing when share has no org backend', async () => {
+  it('creates a share link in org mode (org share endpoint, no block toast)', async () => {
     mockFilesState.files = [FILE_ROW];
     renderDashboard();
     await openContextMenuAction('report.pdf', 'Share Link');
@@ -207,28 +215,35 @@ describe('Dashboard org mode unavailable-feature guards', () => {
     const role = await screen.findByPlaceholderText('download');
     fireEvent.change(role, { target: { value: 'download' } });
     fireEvent.click(screen.getByText('Create'));
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
+    // Success path: ShareResultModal shows the created URL instead of an
+    // "unavailable in organization" toast.
+    expect(await screen.findByText('Share link')).toBeTruthy();
+    expect(await screen.findByText('https://example.test/s/tok1')).toBeTruthy();
+    expect(vi.mocked(api.createShare)).toHaveBeenCalled();
+    expect(vi.mocked(toast.error)).not.toHaveBeenCalledWith(
       expect.stringMatching(/not available in organization/i),
-    ));
+    );
   });
 
-  it('toasts when starring with no org backend', async () => {
+  it('stars a file in org mode (org star endpoint, no block toast)', async () => {
     mockFilesState.files = [FILE_ROW];
     renderDashboard();
     await openContextMenuAction('report.pdf', 'Star');
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
+    await waitFor(() => expect(vi.mocked(api.starFile)).toHaveBeenCalled());
+    expect(vi.mocked(toast.error)).not.toHaveBeenCalledWith(
       expect.stringMatching(/not available in organization/i),
-    ));
+    );
   });
 
-  it('blocks the tags modal with a toast (modal would crash on sync throw)', async () => {
+  it('opens the tags modal in org mode (org tags endpoint, no block toast)', async () => {
     mockFilesState.files = [FILE_ROW];
     renderDashboard();
     await openContextMenuAction('report.pdf', 'Tags');
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
+    expect(await screen.findByPlaceholderText('Add tag...')).toBeTruthy();
+    await waitFor(() => expect(vi.mocked(api.getTags)).toHaveBeenCalled());
+    expect(vi.mocked(toast.error)).not.toHaveBeenCalledWith(
       expect.stringMatching(/not available in organization/i),
-    ));
-    expect(screen.queryByPlaceholderText('Add tag...')).toBeNull();
+    );
   });
 
   it('blocks folder properties with a toast (modal would crash on sync throw)', async () => {
@@ -241,12 +256,14 @@ describe('Dashboard org mode unavailable-feature guards', () => {
     ));
   });
 
-  it('blocks the master activity log with a toast (log view would crash on sync throw)', async () => {
+  it('opens the activity log in org mode (org activity endpoint, no block toast)', async () => {
     renderDashboard();
     fireEvent.click(screen.getByText('Activity Log'));
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
+    expect(await screen.findByText('No transfer history found')).toBeTruthy();
+    await waitFor(() => expect(vi.mocked(api.getActivity)).toHaveBeenCalled());
+    expect(vi.mocked(toast.error)).not.toHaveBeenCalledWith(
       expect.stringMatching(/not available in organization/i),
-    ));
+    );
   });
 
   it('opens the org trash view instead of blocking it', async () => {
@@ -319,17 +336,15 @@ describe('Dashboard org mode unavailable-feature guards', () => {
     expect(vi.mocked(toast.success)).not.toHaveBeenCalledWith(expect.stringMatching(/^Deleted/));
   });
 
-  it('blocks starred / recent navigation with a toast', async () => {
+  it('navigates to Starred and Recent in org mode (org meta endpoints, no block toast)', async () => {
     renderDashboard();
     fireEvent.click(screen.getByText('Starred'));
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
-      expect.stringMatching(/not available in organization/i),
-    ));
-    vi.clearAllMocks();
+    await waitFor(() => expect(vi.mocked(api.getFavorites)).toHaveBeenCalled());
     fireEvent.click(screen.getByText('Recent'));
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
+    await waitFor(() => expect(vi.mocked(api.getRecent)).toHaveBeenCalled());
+    expect(vi.mocked(toast.error)).not.toHaveBeenCalledWith(
       expect.stringMatching(/not available in organization/i),
-    ));
+    );
   });
 
   it('toasts when searching with no org backend', async () => {

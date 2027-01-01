@@ -187,6 +187,11 @@ async fn main() -> std::io::Result<()> {
         tokio::spawn(async move {
             crate::bot::run(bot_state).await;
         });
+        // Device-session retention: prune expired/revoked rows daily so the
+        // device_sessions table stays tiny on the free tier.
+        tokio::spawn(async move {
+            crate::sessions::retention_worker().await;
+        });
     }
 
     if let Ok(url) = std::env::var("RENDER_EXTERNAL_URL") {
@@ -350,12 +355,25 @@ async fn main() -> std::io::Result<()> {
                     .route("/org/{id}/members/{member_id}", web::delete().to(orgs::delete_member_hdl))
                     .route("/org/{id}/activity", web::get().to(orgs::list_activity_hdl))
                     .route("/org/{id}/activity", web::post().to(orgs::post_activity_hdl))
+                    .route("/org/{id}/activity/clear", web::post().to(orgs::clear_activity_hdl))
                     .route("/org/{id}/trash", web::get().to(orgs::list_trash_hdl))
                     .route("/org/{id}/trash/restore", web::post().to(orgs::restore_trash_hdl))
                     .route("/org/{id}/trash/purge", web::post().to(orgs::purge_trash_hdl))
                     .route("/org/{id}/grants", web::get().to(orgs::list_grants_hdl))
                     .route("/org/{id}/grants", web::post().to(orgs::upsert_grant_hdl))
                     .route("/org/{id}/grants/delete", web::post().to(orgs::delete_grant_hdl))
+                    // ---- Org metadata parity (favorites/recents/tags) ----
+                    .route("/org/{id}/meta/favorites", web::get().to(meta::org_list_favorites))
+                    .route("/org/{id}/meta/star", web::post().to(meta::org_star))
+                    .route("/org/{id}/meta/recent", web::get().to(meta::org_list_recent))
+                    .route("/org/{id}/meta/touch", web::post().to(meta::org_touch))
+                    .route("/org/{id}/meta/tags", web::get().to(meta::org_get_tags))
+                    .route("/org/{id}/meta/tags", web::put().to(meta::org_set_tags))
+                    .route("/org/{id}/meta/by-tag", web::get().to(meta::org_list_by_tag))
+                    // ---- Org share links (served publicly from the org channel) ----
+                    .route("/org/{id}/share", web::post().to(share::org_create_share))
+                    .route("/org/{id}/share", web::get().to(share::org_list_shares))
+                    .route("/org/{id}/share/{token}", web::delete().to(share::org_delete_share))
                     .route("/org/{id}/files", web::get().to(org_files::org_get_files))
                     .route("/org/{id}/files/{fid}/{mid}/download", web::get().to(org_files::org_download_file))
                     .route("/org/{id}/files/{fid}/{mid}/thumbnail", web::get().to(org_files::org_thumbnail))

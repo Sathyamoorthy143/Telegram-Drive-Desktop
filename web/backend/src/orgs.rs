@@ -974,6 +974,27 @@ pub async fn post_activity_hdl(
     HttpResponse::Ok().json(true)
 }
 
+/// `POST /api/org/{id}/activity/clear` — wipe the org's audit trail.
+/// Admin+ (clearing the shared history affects everyone in the org), and
+/// scoped by org_id so it can never touch another tenant's rows.
+pub async fn clear_activity_hdl(
+    state: web::Data<AppState>,
+    req: HttpRequest,
+    path: web::Path<String>,
+) -> impl Responder {
+    let org_id = path.into_inner();
+    if let Err(e) = require_org_role(&state, &req, &org_id, "admin").await {
+        return e;
+    }
+    if !supabase_org::is_configured() {
+        return supabase_unavailable();
+    }
+    match supabase_org::clear_org_audit(&org_id).await {
+        Ok(()) => HttpResponse::Ok().json(true),
+        Err(e) => HttpResponse::InternalServerError().body(e),
+    }
+}
+
 async fn alerts_for_org(state: &web::Data<AppState>, org_id: &str) -> HttpResponse {
     let _ = state;
     if !supabase_org::is_configured() {

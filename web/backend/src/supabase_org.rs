@@ -311,6 +311,23 @@ pub async fn list_org_audit(org_id: &str, limit: u32) -> Result<Vec<OrgAuditLog>
     serde_json::from_value(v).map_err(|e| e.to_string())
 }
 
+/// Wipe one org's audit trail (the org-scoped twin of the master
+/// `activity/clear` endpoint). Scoped by org_id so it can never touch
+/// another tenant's rows.
+pub async fn clear_org_audit(org_id: &str) -> Result<(), String> {
+    let resp = sb_req(
+        "DELETE",
+        &format!("org_audit_logs?org_id=eq.{}", org_id),
+        None,
+    )
+    .await?;
+    if !resp.status().is_success() {
+        let txt = resp.text().await.unwrap_or_default();
+        return Err(format!("clear org audit failed: {}", txt));
+    }
+    Ok(())
+}
+
 /// Best-effort audit write — never fails the user-facing request.
 pub async fn audit_best_effort(
     org_id: &str,

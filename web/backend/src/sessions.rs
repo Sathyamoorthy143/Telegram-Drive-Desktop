@@ -428,6 +428,25 @@ pub async fn prune_old() -> Result<(), String> {
     Ok(())
 }
 
+/// Daily retention loop for `device_sessions` (free-tier row budget, see
+/// docs/FREE_TIER_BUDGET.md): prune expired/revoked rows older than 30 days.
+/// Runs once immediately at startup, then every 24h. Self-healing — a failed
+/// pass is logged and retried on the next tick.
+pub async fn retention_worker() {
+    let mut ticker = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        if !is_configured() {
+            continue;
+        }
+        match prune_old().await {
+            Ok(()) => log::debug!("device_sessions retention pass complete"),
+            Err(e) => log::warn!("device_sessions retention pass failed: {}", e),
+        }
+    }
+}
+
 // ───────────────────────────── request resolution ─────────────────────────────
 
 /// Raw token presented by a client: `X-Org-Token` first, then

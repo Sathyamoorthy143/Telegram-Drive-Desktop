@@ -30,6 +30,7 @@ const REQUIRED_TABLES: &[&str] = &[
     "file_versions",
     "shared_links",
     "activity_logs",
+    "device_sessions",
 ];
 
 #[derive(Serialize)]

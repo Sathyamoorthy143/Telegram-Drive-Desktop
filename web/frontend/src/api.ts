@@ -437,33 +437,46 @@ export const purgeTrash = (message_id: number, folder_id?: number) => {
 };
 
 export const getFavorites = () => {
-  requireNoOrgContext('Favorites');
+  const orgId = getOrgContext();
+  if (orgId) return api<any[]>('GET', `/api/org/${orgId}/meta/favorites`);
   return api<any[]>('GET', '/api/meta/favorites');
 };
 
 export const getRecent = () => {
-  requireNoOrgContext('Recent');
+  const orgId = getOrgContext();
+  if (orgId) return api<any[]>('GET', `/api/org/${orgId}/meta/recent`);
   return api<any[]>('GET', '/api/meta/recent');
 };
 
 export const starFile = (message_id: number, folder_id: number, starred: boolean) => {
-  requireNoOrgContext('Star');
-  return api<boolean>('POST', '/api/meta/star', { message_id, folder_id, starred });
+  const orgId = getOrgContext();
+  const body = { message_id, folder_id, starred };
+  if (orgId) return api<boolean>('POST', `/api/org/${orgId}/meta/star`, body);
+  return api<boolean>('POST', '/api/meta/star', body);
 };
 
+/** Backend returns `{ tags: string[] }` (and always has); consumers want the
+ *  bare array — unwrap here so both master and org paths behave. */
 export const getTags = (message_id: number, folder_id?: number) => {
-  requireNoOrgContext('Tags');
-  return api<any[]>('GET', `/api/meta/tags?message_id=${message_id}${folder_id !== undefined ? `&folder_id=${folder_id}` : ''}`);
+  const qs = `message_id=${message_id}${folder_id !== undefined ? `&folder_id=${folder_id}` : ''}`;
+  const orgId = getOrgContext();
+  const path = orgId ? `/api/org/${orgId}/meta/tags?${qs}` : `/api/meta/tags?${qs}`;
+  return api<{ tags: string[] } | string[]>('GET', path)
+    .then((r: { tags: string[] } | string[]) => (Array.isArray(r) ? r : (r?.tags ?? [])));
 };
 
 export const setTags = (message_id: number, tags: string[], folder_id?: number) => {
-  requireNoOrgContext('Tags');
-  return api<boolean>('PUT', '/api/meta/tags', { message_id, folder_id, tags });
+  const orgId = getOrgContext();
+  const body = { message_id, folder_id, tags };
+  if (orgId) return api<boolean>('PUT', `/api/org/${orgId}/meta/tags`, body);
+  return api<boolean>('PUT', '/api/meta/tags', body);
 };
 
 export const createShare = (message_id: number, folder_id: number, expires_in?: number, password?: string, max_views?: number, custom_slug?: string, role?: string) => {
-  requireNoOrgContext('Share links');
-  return api<{ url: string; token: string }>('POST', '/api/share', { message_id, folder_id, expiry_days: expires_in, password, max_views, custom_slug, role });
+  const orgId = getOrgContext();
+  const body = { message_id, folder_id, expiry_days: expires_in, password, max_views, custom_slug, role };
+  if (orgId) return api<{ url: string; token: string }>('POST', `/api/org/${orgId}/share`, body);
+  return api<{ url: string; token: string }>('POST', '/api/share', body);
 };
 
 export const getShareUrl = (share_id: string) =>
@@ -490,23 +503,36 @@ export const recordVersion = (message_id: number, folder_id: number, name: strin
 };
 
 export const logActivity = (action: string, detail?: string, name?: string) => {
-  requireNoOrgContext('Activity log');
+  const orgId = getOrgContext();
+  // Org audit rows carry (action, target_type, target_id, details) — map the
+  // master (action, detail, name) triple onto it.
+  if (orgId) return logOrgActivity(orgId, action, undefined, name, detail);
   return api<boolean>('POST', '/api/activity', { action, detail, name });
 };
 
 export const getActivity = () => {
-  requireNoOrgContext('Activity log');
+  const orgId = getOrgContext();
+  if (orgId) {
+    // Map org audit rows onto the master activity shape the log view renders
+    // (name/detail/created_at) so TransferLogs shows text for both.
+    return getOrgActivity(orgId).then((rows: any[]) =>
+      rows.map((r) => ({ ...r, name: r.target_id ?? r.name, detail: r.details ?? r.detail })),
+    );
+  }
   return api<any[]>('GET', '/api/activity');
 };
 
 export const clearActivity = () => {
-  requireNoOrgContext('Activity log');
+  const orgId = getOrgContext();
+  if (orgId) return clearOrgActivity(orgId);
   return api<boolean>('POST', '/api/activity/clear');
 };
 
 export const touchRecent = (message_id: number, folder_id: number, name?: string, size?: number) => {
-  requireNoOrgContext('Recent');
-  return api<boolean>('POST', '/api/meta/touch', { message_id, folder_id, name, size });
+  const orgId = getOrgContext();
+  const body = { message_id, folder_id, name, size };
+  if (orgId) return api<boolean>('POST', `/api/org/${orgId}/meta/touch`, body);
+  return api<boolean>('POST', '/api/meta/touch', body);
 };
 
 export const searchFilesAdvanced = (query: string, filters?: any) => {
@@ -978,6 +1004,9 @@ export const getOrgAlerts = (orgId: string, admin = false) =>
 
 export const logOrgActivity = (orgId: string, action: string, target_type?: string, target_id?: string, details?: any) =>
   api<boolean>('POST', `/api/org/${orgId}/activity`, { action, target_type, target_id, details });
+
+export const clearOrgActivity = (orgId: string) =>
+  api<boolean>('POST', `/api/org/${orgId}/activity/clear`);
 
 export const getOrgTrash = (orgId: string) =>
   api<any[]>('GET', `/api/org/${orgId}/trash`);
