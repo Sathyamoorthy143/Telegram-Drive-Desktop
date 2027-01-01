@@ -79,6 +79,7 @@ public class MainActivity extends BridgeActivity {
     @SuppressWarnings("deprecation")
     private void handleShareIntent(Intent intent) {
         if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
+        try {
         String type = intent.getType();
         String js = null;
 
@@ -125,5 +126,8 @@ public class MainActivity extends BridgeActivity {
         }
         // Do not handle the same share again when the app resumes.
         intent.setAction(Intent.ACTION_MAIN);
+        } catch (Exception ignored) {
+            // Never crash the activity because of a share intent.
+        }
     }
 }

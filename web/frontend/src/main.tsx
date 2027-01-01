@@ -15,11 +15,31 @@ if (sentryDsn) {
   });
 }
 
-// Tier 2 #15 (partial): register a service worker for the cached shell.
-// Registers on first load after a short delay to avoid blocking initial render.
-// The worker caches the app shell (index.html + JS/CSS) so subsequent loads
-// work offline. API calls are network-first (fall back to stale on failure).
-if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+// Service workers are useful on the web, but inside the Capacitor Android
+// WebView they cache a stale app shell across APK updates: the old worker
+// keeps serving an index.html that points at hashed chunks that no longer
+// exist in the new build, so the app opens to a blank screen. Skip them
+// entirely when running as a native app, and clear any worker/cache left
+// behind by an earlier install so users are not stuck on a broken shell.
+const isNativeApp = !!(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } })
+  .Capacitor?.isNativePlatform?.();
+
+if (isNativeApp) {
+  if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+      for (const r of regs) r.unregister().catch(() => {});
+    }).catch(() => {});
+  }
+  if (typeof caches !== "undefined") {
+    caches.keys().then((keys) => {
+      for (const k of keys) caches.delete(k).catch(() => {});
+    }).catch(() => {});
+  }
+} else if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  // Tier 2 #15 (partial): register a service worker for the cached shell.
+  // Registers on first load after a short delay to avoid blocking initial render.
+  // The worker caches the app shell (index.html + JS/CSS) so subsequent loads
+  // work offline. API calls are network-first (fall back to stale on failure).
   navigator.serviceWorker.getRegistrations().then((regs) => {
     for (const r of regs) r.unregister().catch(() => {});
   }).catch(() => {});
