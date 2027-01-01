@@ -1,6 +1,6 @@
 import { HardDrive, Sun, Moon, ChevronDown,
     FolderInput, PanelRightClose, PanelRightOpen, FilePlus,
-    FolderPlus, ArrowUpDown, Check, List, Grid2X2, Search,
+    FolderPlus, ArrowUpDown, Check, List, Grid2X2, Search, X, Bookmark,
     Clipboard, Scissors, Copy, Camera, Star, Tag, Pencil, ListTree,
     Lock, Unlock, Bell
 } from 'lucide-react';
@@ -16,6 +16,8 @@ import { usePanelSize } from '../../hooks/usePanelSize';
 import { ViewSettings, SortField, GroupBy } from '../../types';
 
 export interface SearchFilters { file_type: string; min_size_mb: string; max_size_mb: string; }
+export interface SavedSearch { id: number; label: string; term: string; filters: SearchFilters; }
+export const emptySearchFilters: SearchFilters = { file_type: '', min_size_mb: '', max_size_mb: '' };
 interface TopBarProps {
     selectedIds: number[];
     onShowMoveModal: () => void;
@@ -38,6 +40,10 @@ interface TopBarProps {
     onSearchChange: (term: string) => void;
     searchFilters?: SearchFilters;
     onSearchFiltersChange?: (f: SearchFilters) => void;
+    savedSearches?: SavedSearch[];
+    onSaveSearch?: () => void;
+    onDeleteSavedSearch?: (id: number) => void;
+    onApplySavedSearch?: (s: SavedSearch) => void;
     onToggleLock?: () => void;
     isLocked?: boolean;
     hasPin?: boolean;
@@ -54,7 +60,8 @@ interface TopBarProps {
 export function TopBar({
     selectedIds, onShowMoveModal, onBulkDownload, onBulkDelete, onBulkStar, onBulkTag, onBulkRename,
     onManualUpload, onFolderUpload, onCameraUpload, onCreateFolder, onPaste, onCut, onCopy, canPaste,
-    viewSettings, onUpdateViewSettings, searchTerm, onSearchChange, searchFilters, onSearchFiltersChange,
+    viewSettings, onUpdateViewSettings, searchTerm, onSearchChange, searchFilters = emptySearchFilters, onSearchFiltersChange,
+    savedSearches = [], onSaveSearch, onDeleteSavedSearch, onApplySavedSearch,
     onToggleLock, isLocked, hasPin,
     alertCount = 0, onOpenAlerts, onOpenInsights, onOpenDuplicates,
     onOpenHistory, onOpenAutoSync, autoSyncActive, onSubmitSuggestion,
@@ -300,6 +307,7 @@ export function TopBar({
                         onChange={(e) => onSearchChange(e.target.value)}
                     />
                     {onSearchFiltersChange && (
+                        <>
                         <div className="absolute top-full right-0 mt-1 w-56 bg-telegram-surface border border-telegram-border rounded-xl shadow-2xl p-3 z-50 hidden group-focus-within:block hover:block">
                             <p className="text-[10px] uppercase tracking-widest text-telegram-subtext font-bold mb-2">Filters</p>
                             <label className="text-[10px] text-telegram-subtext">Type</label>
@@ -319,6 +327,29 @@ export function TopBar({
                                 <input value={searchFilters?.max_size_mb||''} onChange={e=>onSearchFiltersChange({...searchFilters!, file_type: searchFilters?.file_type||'', min_size_mb: searchFilters?.min_size_mb||'', max_size_mb: e.target.value})} placeholder="500" className="w-full bg-black/20 border border-telegram-border rounded-lg px-2 py-1.5 text-xs text-telegram-text" /></div>
                             </div>
                         </div>
+                        {(searchFilters?.file_type || searchFilters?.min_size_mb || searchFilters?.max_size_mb || searchTerm) && onSaveSearch && (
+                            <div className="flex items-center justify-end mt-2">
+                                <button type="button" onClick={onSaveSearch} className="inline-flex items-center gap-1 rounded-lg bg-telegram-hover px-2 py-1 text-[11px] text-telegram-text hover:bg-telegram-primary/20">
+                                    <Bookmark className="h-3 w-3" aria-hidden="true" /> Save search
+                                </button>
+                            </div>
+                        )}
+                        {savedSearches && savedSearches.length > 0 && (
+                            <div className="border-t border-telegram-border pt-2 mt-2">
+                                <p className="text-[10px] uppercase tracking-widest text-telegram-subtext font-bold mb-1.5">Saved searches</p>
+                                <ul className="space-y-0.5 max-h-32 overflow-y-auto">
+                                    {savedSearches.map((s) => (
+                                        <li key={s.id} className="flex items-center gap-1">
+                                            <button type="button" onClick={() => onApplySavedSearch?.(s)} className="flex-1 text-left truncate rounded-md px-2 py-1 text-xs text-telegram-text hover:bg-telegram-hover">{s.label}</button>
+                                            <button type="button" onClick={() => onDeleteSavedSearch?.(s.id)} className="p-1 rounded-md text-telegram-subtext hover:bg-telegram-hover hover:text-telegram-text" aria-label={`Remove saved search ${s.label}`}>
+                                                <X className="h-3 w-3" aria-hidden="true" />
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                        </>
                     )}
                 </div>
 

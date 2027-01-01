@@ -11,6 +11,8 @@ import { useOrgAlerts } from '../../hooks/useOrgAlerts';
 
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
+import type { SavedSearch } from './TopBar';
+import { emptySearchFilters } from './TopBar';
 import { TagsModal } from './TagsModal';
 import { FileExplorer } from './FileExplorer';
 import { UploadQueue } from './UploadQueue';
@@ -237,8 +239,36 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
     const [showMoveModal, setShowMoveModal] = useState(false);
     const [searchTerm, setSearchTerm] = useState("");
     const [searchFilters, setSearchFilters] = useState({ file_type: '', min_size_mb: '', max_size_mb: '' });
+    const [savedSearches, setSavedSearches] = useState<SavedSearch[]>(() => {
+        try {
+            const raw = localStorage.getItem('td_saved_searches');
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+        } catch { return []; }
+    });
     const [searchResults, setSearchResults] = useState<TelegramFile[]>([]);
     const [isSearching, setIsSearching] = useState(false);
+    const persistSavedSearches = (next: SavedSearch[]) => {
+        setSavedSearches(next);
+        try { localStorage.setItem('td_saved_searches', JSON.stringify(next)); } catch {}
+    };
+    const saveCurrentSearch = () => {
+        const label = searchTerm.trim()
+            || [searchFilters.file_type && `${searchFilters.file_type} files`, searchFilters.min_size_mb && `>${searchFilters.min_size_mb}MB`, searchFilters.max_size_mb && `<${searchFilters.max_size_mb}MB`].filter(Boolean).join(' ')
+            || 'Search';
+        const entry: SavedSearch = { id: Date.now(), label, term: searchTerm.trim(), filters: { ...searchFilters } };
+        const next = [entry, ...savedSearches.filter(s => s.label !== label)].slice(0, 8);
+        persistSavedSearches(next);
+        toast.success(`Saved search "${label}"`);
+    };
+    const applySavedSearch = (s: SavedSearch) => {
+        setSearchTerm(s.term);
+        setSearchFilters({ ...emptySearchFilters, ...s.filters });
+    };
+    const deleteSavedSearch = (id: number) => {
+        persistSavedSearches(savedSearches.filter(s => s.id !== id));
+    };
+
     const [showSettingsModal, setShowSettingsModal] = useState(false);
     const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
     const [showActivityLog, setShowActivityLog] = useState(false);
@@ -1547,6 +1577,7 @@ export function Dashboard({ onLogout, onSwitchOrganization, topBanner, orgMode }
                     onUpdateViewSettings={onUpdateViewSettings}
                     searchTerm={searchTerm} onSearchChange={setSearchTerm}
                     searchFilters={searchFilters} onSearchFiltersChange={setSearchFilters}
+                    savedSearches={savedSearches} onSaveSearch={saveCurrentSearch} onDeleteSavedSearch={deleteSavedSearch} onApplySavedSearch={applySavedSearch}
                     onToggleLock={toggleLock}
                     isLocked={isLocked}
                     hasPin={hasPin}
